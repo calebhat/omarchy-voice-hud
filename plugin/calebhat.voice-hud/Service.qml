@@ -436,6 +436,31 @@ Item {
     apiPost("/api/screenshot", { mode: mode || "clipboard" })
   }
 
+  function copyText(rawText) {
+    var s = String(rawText || "").trim()
+    if (!s) return false
+    Quickshell.execDetached(["wl-copy", "--", s])
+    return true
+  }
+
+  function formatConversationText() {
+    var list = messages || []
+    var parts = []
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i]
+      if (!m) continue
+      var role = (m.role === "user") ? "You" : "Agent"
+      var body = String(m.text || "").trim()
+      if (!body) continue
+      parts.push(role + ":\n" + body)
+    }
+    return parts.join("\n\n")
+  }
+
+  function copyConversation() {
+    return copyText(formatConversationText())
+  }
+
   function clearAttachment(shotId) {
     if (!hudActive) return
     apiPost("/api/attachments/clear", shotId ? { id: shotId } : {})

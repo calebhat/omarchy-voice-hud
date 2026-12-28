@@ -16,6 +16,7 @@ BarWidget {
   readonly property string activeFilePath: stateHome + "/omarchy-voice-hud/active.json"
 
   property bool hudRunning: false
+  property string hudStatus: "idle"
 
   Commons.Translations {
     id: strings
@@ -32,11 +33,16 @@ BarWidget {
       try {
         var d = JSON.parse(text())
         root.hudRunning = (d && d.active === true)
+        root.hudStatus = (d && typeof d.status === "string" && d.status.length > 0) ? d.status : (root.hudRunning ? "idle" : "off")
       } catch (e) {
         root.hudRunning = false
+        root.hudStatus = "off"
       }
     }
-    onLoadFailed: root.hudRunning = false
+    onLoadFailed: {
+      root.hudRunning = false
+      root.hudStatus = "off"
+    }
   }
 
   WidgetButton {
@@ -45,7 +51,9 @@ BarWidget {
     bar: root.bar
     text: "\u{F036C}"
     active: root.hudRunning
-    tooltipText: root.hudRunning ? strings.t("barTooltipOn") : strings.t("barTooltipOff")
+    tooltipText: root.hudRunning
+      ? (strings.t("barTooltipOn") + (root.hudStatus && root.hudStatus !== "idle" && root.hudStatus !== "off" ? (" (" + root.hudStatus + ")") : ""))
+      : strings.t("barTooltipOff")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         root.bar.run("omarchy-shell -q calebhat.voice-hud toggleExpanded")

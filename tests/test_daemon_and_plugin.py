@@ -298,3 +298,21 @@ def test_daemon_http_and_sse_endpoints(tmp_path: Path) -> None:
             await server.close()
 
     asyncio.run(_run())
+
+
+def test_qml_copy_paste_and_bar_status_features() -> None:
+    plugin_dir = REPO_ROOT / "plugin" / "calebhat.voice-hud"
+    svc = (plugin_dir / "Service.qml").read_text(encoding="utf-8")
+    ov = (plugin_dir / "VoiceOverlay.qml").read_text(encoding="utf-8")
+    bar = (plugin_dir / "BarWidget.qml").read_text(encoding="utf-8")
+
+    assert "function copyText(" in svc
+    assert "function copyConversation(" in svc
+    assert '"wl-copy"' in svc
+
+    assert "component SelectablePlainText: TextEdit" in ov
+    assert "Qt.Key_C" in ov
+    assert "selectByMouse: true" in ov
+    assert "copyMessageAt(" in ov
+
+    assert "property string hudStatus:" in bar

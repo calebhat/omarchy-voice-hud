@@ -218,6 +218,94 @@ PanelWindow {
     tipTarget = null
   }
 
+  // Clipboard copy state & helpers (Wayland wl-copy + Qt text selection)
+  property int copiedMsgIndex: -1
+  property bool copiedAllFlash: false
+
+  Timer {
+    id: copiedMsgResetTimer
+    interval: 1400
+    repeat: false
+    onTriggered: win.copiedMsgIndex = -1
+  }
+
+  Timer {
+    id: copiedAllResetTimer
+    interval: 1400
+    repeat: false
+    onTriggered: win.copiedAllFlash = false
+  }
+
+  function copySelection(text) {
+    if (!hudService) return false
+    return hudService.copyText(text)
+  }
+
+  function copyMessageAt(idx, text) {
+    if (!hudService) return false
+    if (!hudService.copyText(text)) return false
+    copiedMsgIndex = idx
+    copiedMsgResetTimer.restart()
+    return true
+  }
+
+  function copyAllConversation() {
+    if (!hudService) return false
+    if (!hudService.copyConversation()) return false
+    copiedAllFlash = true
+    copiedAllResetTimer.restart()
+    return true
+  }
+
+  // Reusable plain-text selectable output block (drag to select + Ctrl+C + Ctrl+A + right-click copy)
+  component SelectablePlainText: TextEdit {
+    id: selText
+    property string fallbackCopyText: ""
+    property int bubbleIndex: -1
+    readOnly: true
+    selectByMouse: true
+    persistentSelection: false
+    activeFocusOnPress: true
+    cursorVisible: false
+    textFormat: TextEdit.PlainText
+    wrapMode: TextEdit.Wrap
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    selectionColor: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.36)
+    selectedTextColor: win.fg
+
+    Keys.onPressed: function(event) {
+      if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+        var chunk = selText.selectedText.length > 0 ? selText.selectedText : (selText.fallbackCopyText || selText.text)
+        if (chunk.length > 0) {
+          if (selText.selectedText.length > 0) selText.copy()
+          win.copySelection(chunk)
+          event.accepted = true
+        }
+      } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_A) {
+        selText.selectAll()
+        event.accepted = true
+      }
+    }
+
+    TapHandler {
+      acceptedButtons: Qt.RightButton
+      onTapped: {
+        var chunk = selText.selectedText.length > 0 ? selText.selectedText : (selText.fallbackCopyText || selText.text)
+        if (chunk.length > 0) {
+          if (selText.selectedText.length > 0) selText.copy()
+          if (selText.bubbleIndex >= 0 && selText.selectedText.length === 0) {
+            win.copyMessageAt(selText.bubbleIndex, chunk)
+          } else {
+            win.copySelection(chunk)
+          }
+        }
+      }
+    }
+  }
+
   Item {
     id: winSurface
     anchors.fill: parent
@@ -823,36 +911,72 @@ PanelWindow {
                     anchors.margins: 6
                     spacing: 3
 
-                    Text {
-                      textFormat: Text.PlainText
-                      text: {
-                        if (modelData.role === "user") {
-                          var tag = "You"
-                          if (modelData.attachments && modelData.attachments.length > 0) {
-                            tag += " · \u{F0100} " + modelData.attachments.length
+                    RowLayout {
+                      Layout.fillWidth: true
+                      spacing: 6
+
+                      Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: {
+                          if (modelData.role === "user") {
+                            var tag = "You"
+                            if (modelData.attachments && modelData.attachments.length > 0) {
+                              tag += " · \u{F0100} " + modelData.attachments.length
+                            }
+                            return tag
                           }
-                          return tag
+                          return "Agent" + (modelData.duration ? (" · " + modelData.duration + "s") : "")
                         }
-                        return "Agent" + (modelData.duration ? (" · " + modelData.duration + "s") : "")
+                        color: modelData.role === "user"
+                          ? win.activeRingColor
+                          : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.55)
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
                       }
-                      color: modelData.role === "user"
-                        ? win.activeRingColor
-                        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.55)
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
+
+                      Rectangle {
+                        id: copyMsgBtn
+                        readonly property bool isCopied: win.copiedMsgIndex === msgBubble.index
+                        visible: String(modelData.text || "").trim().length > 0
+                        width: 22
+                        height: 18
+                        radius: 4
+                        color: isCopied
+                          ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.22)
+                          : (copyMsgHover.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.14) : "transparent")
+
+                        Text {
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: copyMsgBtn.isCopied ? "\u{F012C}" : "\u{F018F}"
+                          color: copyMsgBtn.isCopied ? win.listenColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.62)
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.caption
+                        }
+
+                        MouseArea {
+                          id: copyMsgHover
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          cursorShape: Qt.PointingHandCursor
+                          onEntered: win.showTip(parent, "Copy message to clipboard (or highlight any text + Ctrl+C)")
+                          onExited: win.hideTip(parent)
+                          onClicked: win.copyMessageAt(msgBubble.index, String(modelData.text || ""))
+                        }
+                      }
                     }
 
-                    Text {
+                    SelectablePlainText {
                       visible: modelData.role === "user"
                       Layout.fillWidth: true
-                      wrapMode: Text.WordWrap
-                      textFormat: Text.PlainText
+                      bubbleIndex: msgBubble.index
+                      fallbackCopyText: String(modelData.text || "")
                       text: String(modelData.text || "")
                       color: win.fg
                       font.family: Style.font.family
                       font.pixelSize: Style.font.bodySmall + 1
-                      lineHeight: 1.28
                     }
 
                     ColumnLayout {
@@ -915,11 +1039,11 @@ PanelWindow {
                               Layout.fillWidth: true
                               spacing: 2
 
-                              Text {
+                              SelectablePlainText {
                                 visible: msgLineItem.bulletTitle.length > 0
                                 Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                textFormat: Text.PlainText
+                                bubbleIndex: msgBubble.index
+                                fallbackCopyText: msgLineItem.stripped
                                 text: msgLineItem.bulletTitle
                                 color: win.activeRingColor
                                 font.family: Style.font.family
@@ -927,15 +1051,14 @@ PanelWindow {
                                 font.bold: true
                               }
 
-                              Text {
+                              SelectablePlainText {
                                 Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                textFormat: Text.PlainText
+                                bubbleIndex: msgBubble.index
+                                fallbackCopyText: msgLineItem.stripped
                                 text: msgLineItem.bulletBody
                                 color: win.fg
                                 font.family: Style.font.family
                                 font.pixelSize: Style.font.bodySmall + 1
-                                lineHeight: 1.28
                               }
                             }
                           }
@@ -951,35 +1074,33 @@ PanelWindow {
                             border.width: 1
                             border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.30)
 
-                            Text {
+                            SelectablePlainText {
                               id: tipText
                               anchors.fill: parent
                               anchors.margins: 6
                               anchors.leftMargin: 8
                               anchors.rightMargin: 8
-                              wrapMode: Text.WordWrap
-                              textFormat: Text.PlainText
+                              bubbleIndex: msgBubble.index
+                              fallbackCopyText: msgLineItem.stripped
                               text: msgLineItem.stripped
                               color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.94)
                               font.family: Style.font.family
                               font.pixelSize: Style.font.caption + 1
-                              lineHeight: 1.25
                             }
                           }
 
-                          Text {
+                          SelectablePlainText {
                             id: plainLine
                             visible: !msgLineItem.isBullet && !msgLineItem.isTip
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.leftMargin: msgLineItem.isWhy ? 14 : 0
-                            wrapMode: Text.WordWrap
-                            textFormat: Text.PlainText
+                            bubbleIndex: msgBubble.index
+                            fallbackCopyText: msgLineItem.isWhy ? ("Why: " + msgLineItem.stripped) : msgLineItem.modelData
                             text: msgLineItem.isWhy ? ("Why: " + msgLineItem.stripped) : msgLineItem.modelData
                             color: msgLineItem.isWhy ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72) : win.fg
                             font.family: Style.font.family
                             font.pixelSize: msgLineItem.isWhy ? (Style.font.caption + 1) : (Style.font.bodySmall + 1)
-                            lineHeight: 1.26
                           }
                         }
                       }

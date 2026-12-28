@@ -562,10 +562,7 @@ PanelWindow {
     // Expandable Floating HUD Card (or Zen Focus Siderail)
     Rectangle {
       id: hudCard
-      visible: win.showCard || opacity > 0.01
-      opacity: win.showCard ? 1.0 : 0.0
-      scale: win.showCard ? 1.0 : 0.97
-      transformOrigin: win.openUp ? (win.openLeft ? Item.BottomRight : Item.BottomLeft) : (win.openLeft ? Item.TopRight : Item.TopLeft)
+      visible: win.showCard
       x: win.activeCardX
       y: win.activeCardY
       width: win.activeCardW
@@ -576,21 +573,7 @@ PanelWindow {
       border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, win.isBusy ? 0.82 : 0.50)
       clip: true
 
-      Behavior on opacity {
-        NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
-      }
-      Behavior on scale {
-        NumberAnimation { duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-      }
-      Behavior on y {
-        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-      }
-      Behavior on width {
-        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-      }
-      Behavior on height {
-        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-      }
+      // Snap card geometry immediately on workspace / Zen-dock transitions (no expand-from-center animation).
       Behavior on border.color {
         ColorAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
       }

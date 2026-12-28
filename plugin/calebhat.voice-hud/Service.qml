@@ -603,6 +603,11 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       var name = event ? String(event.name) : ""
+      if (name === "workspacev2") {
+        var parts = String(event.data || "").split(",")
+        var wid = parseInt(parts[0], 10)
+        if (isFinite(wid) && wid > 0) service.activeWorkspaceId = wid
+      }
       if (name === "fullscreen" || name === "workspace" || name === "workspacev2" || name === "focusedmon" || name === "openwindow" || name === "closewindow" || name === "movewindowv2") {
         fsCheckDebounce.restart()
       }

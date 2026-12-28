@@ -159,10 +159,8 @@ PanelWindow {
     clip: true
     opacity: win.hideForFullscreen ? 0.0 : 1.0
 
+    // Snap rail geometry immediately on workspace / Zen-dock transitions (no height-expand animation).
     Behavior on opacity { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-    Behavior on y { NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-    Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-    Behavior on height { NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
     Behavior on border.color { ColorAnimation { duration: Style.duration(200) } }
 
     ColumnLayout {

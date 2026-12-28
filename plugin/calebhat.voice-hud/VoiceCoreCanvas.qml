@@ -59,8 +59,9 @@ Item {
 
   Timer {
     id: frameTimer
-    interval: core.isFast ? 20 : 28
-    running: core.visible && core.active
+    // 60fps (16ms) during active listening/speaking/thinking; low-power 15fps (66ms) when idle; 0Hz when hidden/inactive.
+    interval: core.isFast ? 16 : 66
+    running: core.visible && core.active && core.opacity > 0.01
     repeat: true
     onTriggered: {
       var dt = interval / 1000.0

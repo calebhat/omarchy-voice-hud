@@ -101,12 +101,14 @@ PanelWindow {
     height: Math.max(24, win.gh)
     visible: win.isHighlight && (win.activeShown || opacity > 0.01)
     opacity: (win.activeShown && win.isHighlight) ? 0.96 : 0.0
+    scale: (win.activeShown && win.isHighlight) ? 1.0 : 0.97
 
     Behavior on x { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
     Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
     Behavior on height { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
-    Behavior on opacity { NumberAnimation { duration: Style.duration(300); easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
 
     Rectangle {
       id: pulseFrame
@@ -222,6 +224,8 @@ PanelWindow {
       y: -2
       width: 28
       height: 28
+      property color accent: win.ghostColor
+      onAccentChanged: requestPaint()
       onPaint: {
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
@@ -234,10 +238,10 @@ PanelWindow {
         ctx.lineTo(11, 14)
         ctx.lineTo(19, 14)
         ctx.closePath()
-        ctx.fillStyle = "rgba(56, 232, 255, 0.72)"
+        ctx.fillStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.78)
         ctx.fill()
         ctx.lineWidth = 1.6
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.92)"
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.94)"
         ctx.stroke()
       }
     }

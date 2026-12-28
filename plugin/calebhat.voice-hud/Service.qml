@@ -364,6 +364,14 @@ Item {
     setMode(availableModes[idx].id)
   }
 
+  function setModel(modelId) {
+    if (!hudActive) return
+    var next = String(modelId || "").trim()
+    if (!next) return
+    hudModel = next
+    apiPost("/api/model", { model: next })
+  }
+
   function cycleModel() {
     if (!hudActive || !availableModels || availableModels.length === 0) return
     var idx = 0
@@ -373,7 +381,15 @@ Item {
         break
       }
     }
-    apiPost("/api/model", { model: availableModels[idx].id })
+    setModel(availableModels[idx].id)
+  }
+
+  function setVoice(voiceId) {
+    if (!hudActive) return
+    var next = String(voiceId || "").trim()
+    if (!next) return
+    hudVoice = next
+    apiPost("/api/voice", { voice: next })
   }
 
   function cycleVoice() {
@@ -385,7 +401,7 @@ Item {
         break
       }
     }
-    apiPost("/api/voice", { voice: availableVoices[idx].id })
+    setVoice(availableVoices[idx].id)
   }
 
   function setVoiceSpeed(rate) {
@@ -444,7 +460,7 @@ Item {
   }
 
   function formatConversationText() {
-    var list = messages || []
+    var list = chatHistory || []
     var parts = []
     for (var i = 0; i < list.length; i++) {
       var m = list[i]

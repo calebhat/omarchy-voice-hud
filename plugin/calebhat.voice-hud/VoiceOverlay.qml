@@ -109,8 +109,8 @@ PanelWindow {
   }
 
   readonly property int orbSize: 66
-  readonly property int floatCardW: 368
-  readonly property int floatCardH: 450
+  readonly property int floatCardW: 392
+  readonly property int floatCardH: Math.min(490, Math.max(360, screenH - orbSize - topInset - margin - 14))
 
   readonly property int zenRailW: Math.max(
     260,
@@ -216,6 +216,28 @@ PanelWindow {
     tipDelayTimer.stop()
     tipVisible = false
     tipTarget = null
+  }
+
+  // Apple-style floating select menu state ("", "model", "voice", "speed")
+  property string openSelectKind: ""
+  property real selectAnchorX: 120
+  property real selectAnchorY: 420
+
+  function closeSelectMenu() {
+    openSelectKind = ""
+  }
+
+  function toggleSelectMenu(kind, anchorItem) {
+    if (openSelectKind === kind) {
+      openSelectKind = ""
+      return
+    }
+    if (anchorItem) {
+      var pt = anchorItem.mapToItem(hudCard, anchorItem.width / 2, 0)
+      selectAnchorX = pt.x
+      selectAnchorY = pt.y
+    }
+    openSelectKind = kind
   }
 
   // Clipboard copy state & helpers (Wayland wl-copy + Qt text selection)
@@ -540,17 +562,26 @@ PanelWindow {
     // Expandable Floating HUD Card (or Zen Focus Siderail)
     Rectangle {
       id: hudCard
-      visible: win.showCard
+      visible: win.showCard || opacity > 0.01
+      opacity: win.showCard ? 1.0 : 0.0
+      scale: win.showCard ? 1.0 : 0.97
+      transformOrigin: win.openUp ? (win.openLeft ? Item.BottomRight : Item.BottomLeft) : (win.openLeft ? Item.TopRight : Item.TopLeft)
       x: win.activeCardX
       y: win.activeCardY
       width: win.activeCardW
       height: win.activeCardH
       radius: win.zenDocked ? 14 : 16
-      color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, win.zenDocked ? 0.80 : 0.97)
+      color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, win.zenDocked ? 0.84 : 0.97)
       border.width: win.isBusy ? 1.8 : 1
-      border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, win.isBusy ? 0.82 : 0.52)
+      border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, win.isBusy ? 0.82 : 0.50)
       clip: true
 
+      Behavior on opacity {
+        NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+      }
+      Behavior on scale {
+        NumberAnimation { duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
       Behavior on y {
         NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
@@ -561,7 +592,32 @@ PanelWindow {
         NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
       Behavior on border.color {
-        ColorAnimation { duration: Style.duration(180) }
+        ColorAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+      }
+
+      // Subtle top glass specular highlight
+      Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.topMargin: 1
+        height: 1
+        radius: 1
+        color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.10)
+      }
+
+      // Click-outside dismiss overlay for Apple-style dropdown selects
+      MouseArea {
+        visible: win.openSelectKind.length > 0
+        anchors.fill: parent
+        z: 900
+        onClicked: win.closeSelectMenu()
+      }
+
+      Keys.onEscapePressed: {
+        if (win.openSelectKind.length > 0) win.closeSelectMenu()
       }
 
       ColumnLayout {
@@ -621,7 +677,8 @@ PanelWindow {
               visualMode: win.curMode
               micLevel: (hudService && hudService.previewState === "listening") ? 0.72 : (hudService ? hudService.micLevel : 0.0)
               compact: true
-              active: win.showCard && !win.zenDocked
+              // Pause duplicate mini-orb repaint loop while idle to save CPU/GPU; animate smoothly whenever busy.
+              active: win.showCard && !win.zenDocked && win.isBusy
               accentColor: win.acc
               fgColor: win.fg
               bgColor: win.bg
@@ -705,18 +762,53 @@ PanelWindow {
             }
 
             Rectangle {
+              id: copyAllBtn
+              visible: !!(hudService && hudService.chatHistory && hudService.chatHistory.length > 0)
+              width: 24
+              height: 24
+              radius: 7
+              scale: copyAllMa.pressed ? 0.94 : 1.0
+              color: win.copiedAllFlash
+                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.24)
+                : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, copyAllMa.containsMouse ? 0.16 : 0.08)
+              Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: win.copiedAllFlash ? "\u{F012C}" : "\u{F018F}"
+                color: win.copiedAllFlash ? win.listenColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.82)
+                font.family: Style.font.family
+                font.pixelSize: 12
+              }
+              MouseArea {
+                id: copyAllMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(copyAllBtn, "Copy full conversation to clipboard")
+                onExited: win.hideTip(copyAllBtn)
+                onClicked: win.copyAllConversation()
+              }
+            }
+
+            Rectangle {
               id: voiceReplyToggle
               readonly property bool voiceOn: !(hudService && hudService.muted)
               width: 52
               height: 24
               radius: 7
+              scale: voiceReplyMa.pressed ? 0.96 : 1.0
               color: voiceOn
-                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.16)
-                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.24)
+                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, voiceReplyMa.containsMouse ? 0.24 : 0.16)
+                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, voiceReplyMa.containsMouse ? 0.32 : 0.24)
               border.width: 1
               border.color: voiceOn
-                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.35)
-                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.50)
+                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.38)
+                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.52)
+
+              Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
 
               Row {
                 anchors.centerIn: parent
@@ -742,20 +834,25 @@ PanelWindow {
               }
 
               MouseArea {
+                id: voiceReplyMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onEntered: win.showTip(parent, voiceReplyToggle.voiceOn ? "Voice replies ON — click for text-only" : "Voice replies OFF — click to speak")
-                onExited: win.hideTip(parent)
+                onEntered: win.showTip(voiceReplyToggle, voiceReplyToggle.voiceOn ? "Voice replies ON — click for text-only" : "Voice replies OFF — click to speak")
+                onExited: win.hideTip(voiceReplyToggle)
                 onClicked: if (hudService) hudService.toggleMute()
               }
             }
 
             Rectangle {
+              id: stopHudBtn
               width: 24
               height: 24
               radius: 7
-              color: Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, 0.16)
+              scale: stopHudMa.pressed ? 0.94 : 1.0
+              color: Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, stopHudMa.containsMouse ? 0.28 : 0.16)
+              Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
               Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
@@ -765,21 +862,26 @@ PanelWindow {
                 font.pixelSize: 13
               }
               MouseArea {
+                id: stopHudMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onEntered: win.showTip(parent, "Stop daemon & close overlay")
-                onExited: win.hideTip(parent)
+                onEntered: win.showTip(stopHudBtn, "Stop daemon & close overlay")
+                onExited: win.hideTip(stopHudBtn)
                 onClicked: if (hudService) hudService.stopHud()
               }
             }
 
             Rectangle {
+              id: collapseBtn
               visible: !win.zenDocked
               width: 24
               height: 24
               radius: 7
-              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+              scale: collapseMa.pressed ? 0.94 : 1.0
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, collapseMa.containsMouse ? 0.16 : 0.08)
+              Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
               Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
@@ -789,12 +891,16 @@ PanelWindow {
                 font.pixelSize: 13
               }
               MouseArea {
+                id: collapseMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onEntered: win.showTip(parent, "Collapse panel to floating orb")
-                onExited: win.hideTip(parent)
-                onClicked: if (hudService) hudService.toggleExpanded()
+                onEntered: win.showTip(collapseBtn, "Collapse panel to floating orb")
+                onExited: win.hideTip(collapseBtn)
+                onClicked: {
+                  win.closeSelectMenu()
+                  if (hudService) hudService.toggleExpanded()
+                }
               }
             }
           }
@@ -1165,19 +1271,23 @@ PanelWindow {
                                 model: (modelData.actions && modelData.actions.length > 0) ? modelData.actions : []
 
                                 Rectangle {
+                                  id: cardActBtn
                                   required property var modelData
-                                  height: 22
-                                  width: cardBtnLbl.implicitWidth + 12
-                                  radius: 5
-                                  color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.22)
+                                  height: 24
+                                  width: cardBtnLbl.implicitWidth + 14
+                                  radius: 6
+                                  scale: cardActMa.pressed ? 0.96 : 1.0
+                                  color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, cardActMa.containsMouse ? 0.32 : 0.20)
                                   border.width: 1
-                                  border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.50)
+                                  border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, cardActMa.containsMouse ? 0.72 : 0.48)
+                                  Behavior on color { ColorAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+                                  Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
 
                                   Text {
                                     id: cardBtnLbl
                                     anchors.centerIn: parent
                                     textFormat: Text.PlainText
-                                    text: String(modelData.label || modelData.id || "Run")
+                                    text: String(cardActBtn.modelData.label || cardActBtn.modelData.id || "Run")
                                     color: win.fg
                                     font.family: Style.font.family
                                     font.pixelSize: Style.font.caption - 1
@@ -1185,9 +1295,11 @@ PanelWindow {
                                   }
 
                                   MouseArea {
+                                    id: cardActMa
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (hudService) hudService.triggerCustomAction(modelData.id, modelData.payload || {})
+                                    onClicked: if (hudService) hudService.triggerCustomAction(cardActBtn.modelData.id, cardActBtn.modelData.payload || {})
                                   }
                                 }
                               }
@@ -1216,20 +1328,25 @@ PanelWindow {
           }
         }
 
-        // 5. Voice / Model / Speed / Reset Row
+        // 5. Talk + Apple-style Dropdown Selects (Model / Voice / Speed) + Reset Row
         RowLayout {
           Layout.fillWidth: true
           spacing: 5
 
           Rectangle {
+            id: talkActionBtn
             Layout.fillWidth: true
             height: 32
             radius: 9
+            scale: talkMa.pressed ? 0.97 : 1.0
             color: win.isBusy
-              ? Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, 0.25)
-              : Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.25)
+              ? Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, talkMa.containsMouse ? 0.34 : 0.25)
+              : Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, talkMa.containsMouse ? 0.34 : 0.25)
             border.width: 1
             border.color: win.isBusy ? win.errColor : win.activeRingColor
+
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
 
             Rectangle {
               visible: win.curStatus === "listening"
@@ -1239,7 +1356,7 @@ PanelWindow {
               width: parent.width * (hudService ? hudService.micLevel : 0)
               radius: 9
               color: Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.35)
-              Behavior on width { NumberAnimation { duration: 75 } }
+              Behavior on width { NumberAnimation { duration: Style.duration(75); easing.type: Easing.OutCubic } }
             }
 
             Text {
@@ -1257,12 +1374,14 @@ PanelWindow {
             }
 
             MouseArea {
+              id: talkMa
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, win.curStatus === "listening" ? "Send voice recording" : (win.isBusy ? "Stop current turn" : "Push-to-Talk"))
-              onExited: win.hideTip(parent)
+              onEntered: win.showTip(talkActionBtn, win.curStatus === "listening" ? "Send voice recording" : (win.isBusy ? "Stop current turn" : "Push-to-Talk"))
+              onExited: win.hideTip(talkActionBtn)
               onClicked: {
+                win.closeSelectMenu()
                 if (!hudService) return
                 if (win.curStatus === "listening") {
                   hudService.pttToggle()
@@ -1275,81 +1394,167 @@ PanelWindow {
             }
           }
 
+          // Apple-style Dropdown Select: AI Model
           Rectangle {
-            width: win.compactCard ? 74 : 88
+            id: modelSelectBtn
+            readonly property bool isOpen: win.openSelectKind === "model"
+            width: win.compactCard ? 88 : 108
             height: 32
             radius: 9
-            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
-            Text {
-              anchors.centerIn: parent
-              width: parent.width - 8
-              horizontalAlignment: Text.AlignHCenter
-              elide: Text.ElideRight
-              textFormat: Text.PlainText
-              text: hudService ? hudService.modelLabel() : "Default"
-              color: win.fg
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
+            scale: modelMa.pressed ? 0.97 : 1.0
+            color: isOpen
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.22)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, modelMa.containsMouse ? 0.14 : 0.08)
+            border.width: 1
+            border.color: isOpen
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.72)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, modelMa.containsMouse ? 0.24 : 0.12)
+
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: 8
+              anchors.rightMargin: 7
+              spacing: 4
+
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: hudService ? hudService.modelLabel() : "Default"
+                color: modelSelectBtn.isOpen ? win.activeRingColor : win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: modelSelectBtn.isOpen
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: "\u25BE"
+                color: modelSelectBtn.isOpen ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
+                font.family: Style.font.family
+                font.pixelSize: 11
+                rotation: modelSelectBtn.isOpen ? 180 : 0
+                Behavior on rotation { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+              }
             }
             MouseArea {
+              id: modelMa
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, "AI Model — click to cycle")
-              onExited: win.hideTip(parent)
-              onClicked: if (hudService) hudService.cycleModel()
+              onEntered: win.showTip(modelSelectBtn, "Select AI model")
+              onExited: win.hideTip(modelSelectBtn)
+              onClicked: win.toggleSelectMenu("model", modelSelectBtn)
             }
           }
 
+          // Apple-style Dropdown Select: TTS Voice
           Rectangle {
-            width: win.compactCard ? 50 : 60
+            id: voiceSelectBtn
+            readonly property bool isOpen: win.openSelectKind === "voice"
+            width: win.compactCard ? 62 : 70
             height: 32
             radius: 9
-            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
-            Text {
-              anchors.centerIn: parent
-              width: parent.width - 8
-              horizontalAlignment: Text.AlignHCenter
-              elide: Text.ElideRight
-              textFormat: Text.PlainText
-              text: hudService ? hudService.voiceLabel().split(" ")[0] : "Ava"
-              color: win.fg
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
+            scale: voiceMa.pressed ? 0.97 : 1.0
+            color: isOpen
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.22)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, voiceMa.containsMouse ? 0.14 : 0.08)
+            border.width: 1
+            border.color: isOpen
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.72)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, voiceMa.containsMouse ? 0.24 : 0.12)
+
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: 8
+              anchors.rightMargin: 7
+              spacing: 4
+
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: hudService ? hudService.voiceLabel().split(" ")[0] : "Ava"
+                color: voiceSelectBtn.isOpen ? win.activeRingColor : win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: voiceSelectBtn.isOpen
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: "\u25BE"
+                color: voiceSelectBtn.isOpen ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
+                font.family: Style.font.family
+                font.pixelSize: 11
+                rotation: voiceSelectBtn.isOpen ? 180 : 0
+                Behavior on rotation { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+              }
             }
             MouseArea {
+              id: voiceMa
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, "TTS Voice — click to switch")
-              onExited: win.hideTip(parent)
-              onClicked: if (hudService) hudService.cycleVoice()
+              onEntered: win.showTip(voiceSelectBtn, "Select TTS voice")
+              onExited: win.hideTip(voiceSelectBtn)
+              onClicked: win.toggleSelectMenu("voice", voiceSelectBtn)
             }
           }
 
+          // Apple-style Dropdown Select: Voice Speed (keeps scroll ±0.1x & right-click 1.0x)
           Rectangle {
             id: speedChip
             readonly property bool customSpeed: !!(hudService && Math.abs(hudService.voiceSpeed - 1.0) > 0.01)
-            width: win.compactCard ? 42 : 46
+            readonly property bool isOpen: win.openSelectKind === "speed"
+            width: win.compactCard ? 54 : 58
             height: 32
             radius: 9
-            color: customSpeed
-              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.20)
-              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
-            border.width: speedArea.containsMouse || customSpeed ? 1 : 0
-            border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, speedArea.containsMouse ? 0.65 : 0.40)
+            scale: speedArea.pressed ? 0.97 : 1.0
+            color: (customSpeed || isOpen)
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, isOpen ? 0.26 : 0.20)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, speedArea.containsMouse ? 0.14 : 0.08)
+            border.width: 1
+            border.color: (isOpen || speedArea.containsMouse || customSpeed)
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, isOpen ? 0.76 : (speedArea.containsMouse ? 0.65 : 0.42))
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.12)
 
-            Text {
-              anchors.centerIn: parent
-              width: parent.width - 6
-              horizontalAlignment: Text.AlignHCenter
-              elide: Text.ElideRight
-              textFormat: Text.PlainText
-              text: hudService ? hudService.speedLabel() : "1.0x"
-              color: speedChip.customSpeed ? win.activeRingColor : win.fg
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              font.bold: speedChip.customSpeed
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: 7
+              anchors.rightMargin: 6
+              spacing: 3
+
+              Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: hudService ? hudService.speedLabel() : "1.0x"
+                color: (speedChip.customSpeed || speedChip.isOpen) ? win.activeRingColor : win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: speedChip.customSpeed || speedChip.isOpen
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: "\u25BE"
+                color: (speedChip.customSpeed || speedChip.isOpen) ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
+                font.family: Style.font.family
+                font.pixelSize: 11
+                rotation: speedChip.isOpen ? 180 : 0
+                Behavior on rotation { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+              }
             }
             MouseArea {
               id: speedArea
@@ -1357,14 +1562,15 @@ PanelWindow {
               hoverEnabled: true
               acceptedButtons: Qt.LeftButton | Qt.RightButton
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, "Voice speed — click: cycle · scroll: ±0.1x · right-click: 1.0x")
-              onExited: win.hideTip(parent)
+              onEntered: win.showTip(speedChip, "Select voice speed · scroll: \u00B10.1x · right-click: 1.0x")
+              onExited: win.hideTip(speedChip)
               onClicked: function(mouse) {
                 if (!hudService) return
                 if (mouse.button === Qt.RightButton) {
+                  win.closeSelectMenu()
                   hudService.setVoiceSpeed(1.0)
                 } else {
-                  hudService.cycleVoiceSpeed()
+                  win.toggleSelectMenu("speed", speedChip)
                 }
               }
               onWheel: function(wheel) {
@@ -1377,25 +1583,35 @@ PanelWindow {
           }
 
           Rectangle {
+            id: resetBtn
             width: win.compactCard ? 28 : 30
             height: 32
             radius: 9
-            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+            scale: resetMa.pressed ? 0.94 : 1.0
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, resetMa.containsMouse ? 0.15 : 0.08)
+            border.width: 1
+            border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, resetMa.containsMouse ? 0.24 : 0.12)
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: "\u{F0450}"
-              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.78)
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.82)
               font.family: Style.font.family
               font.pixelSize: 14
             }
             MouseArea {
+              id: resetMa
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, "Reset conversation for this mode")
-              onExited: win.hideTip(parent)
-              onClicked: if (hudService) hudService.resetChat()
+              onEntered: win.showTip(resetBtn, "Reset conversation for this mode")
+              onExited: win.hideTip(resetBtn)
+              onClicked: {
+                win.closeSelectMenu()
+                if (hudService) hudService.resetChat()
+              }
             }
           }
         }
@@ -1403,11 +1619,12 @@ PanelWindow {
         // 6. Prompt Input Row
         Rectangle {
           Layout.fillWidth: true
-          height: 34
-          radius: 9
+          height: 36
+          radius: 10
           color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
-          border.width: promptInput.activeFocus ? 1 : 0
-          border.color: win.activeRingColor
+          border.width: 1
+          border.color: promptInput.activeFocus ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.14)
+          Behavior on border.color { ColorAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
 
           RowLayout {
             anchors.fill: parent
@@ -1453,10 +1670,14 @@ PanelWindow {
             }
 
             Rectangle {
-              width: 24
-              height: 24
-              radius: 6
-              color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.25)
+              id: sendPromptBtn
+              width: 26
+              height: 26
+              radius: 7
+              scale: sendPromptMa.pressed ? 0.94 : 1.0
+              color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, sendPromptMa.containsMouse ? 0.36 : 0.24)
+              Behavior on color { ColorAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+              Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
               Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
@@ -1466,15 +1687,135 @@ PanelWindow {
                 font.pixelSize: 13
               }
               MouseArea {
+                id: sendPromptMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onEntered: win.showTip(parent, "Send prompt (or press Enter)")
-                onExited: win.hideTip(parent)
+                onEntered: win.showTip(sendPromptBtn, "Send prompt (or press Enter)")
+                onExited: win.hideTip(sendPromptBtn)
                 onClicked: {
                   if (hudService && (promptInput.text.trim().length > 0 || (hudService.attachments && hudService.attachments.length > 0))) {
                     hudService.sendPrompt(promptInput.text)
                     promptInput.text = ""
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Apple-style Floating Popover Menu for Model / Voice / Speed Selection
+      Rectangle {
+        id: hudSelectPopover
+        readonly property bool isOpen: win.openSelectKind.length > 0
+        readonly property var selectItems: {
+          if (!hudService) return []
+          if (win.openSelectKind === "model") {
+            return (hudService.availableModels || []).map(function(m) {
+              return { id: m.id, label: m.label || m.id, selected: hudService.hudModel === m.id }
+            })
+          }
+          if (win.openSelectKind === "voice") {
+            return (hudService.availableVoices || []).map(function(v) {
+              return { id: v.id, label: v.label || v.id, selected: hudService.hudVoice === v.id }
+            })
+          }
+          if (win.openSelectKind === "speed") {
+            var sp = hudService.availableSpeeds || [0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0]
+            return sp.map(function(r) {
+              var s = (Math.abs(Math.round(r * 10) - r * 10) < 0.001) ? r.toFixed(1) : r.toFixed(2)
+              return { id: String(r), numVal: r, label: s + "x" + (Math.abs(r - 1.0) < 0.01 ? " (Normal)" : ""), selected: Math.abs(hudService.voiceSpeed - r) < 0.01 }
+            })
+          }
+          return []
+        }
+        z: 950
+        visible: opacity > 0.01
+        opacity: isOpen ? 1.0 : 0.0
+        scale: isOpen ? 1.0 : 0.96
+        transformOrigin: Item.Bottom
+        width: win.openSelectKind === "speed" ? 142 : 186
+        height: Math.min(232, selectMenuCol.implicitHeight + 12)
+        x: Math.max(10, Math.min(hudCard.width - width - 10, win.selectAnchorX - width / 2))
+        y: isOpen ? Math.max(12, win.selectAnchorY - height - 8) : Math.max(12, win.selectAnchorY - height - 2)
+        radius: 10
+        color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, 0.98)
+        border.width: 1
+        border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.58)
+        clip: true
+
+        Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+        Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+
+        Flickable {
+          anchors.fill: parent
+          anchors.margins: 6
+          clip: true
+          contentWidth: width
+          contentHeight: selectMenuCol.implicitHeight
+          boundsBehavior: Flickable.StopAtBounds
+
+          ColumnLayout {
+            id: selectMenuCol
+            width: parent.width
+            spacing: 2
+
+            Repeater {
+              model: hudSelectPopover.selectItems
+
+              Rectangle {
+                id: selRow
+                required property var modelData
+                Layout.fillWidth: true
+                height: 28
+                radius: 6
+                color: modelData.selected
+                  ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.22)
+                  : (selRowMa.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.11) : "transparent")
+                Behavior on color { ColorAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
+
+                RowLayout {
+                  anchors.fill: parent
+                  anchors.leftMargin: 9
+                  anchors.rightMargin: 9
+                  spacing: 6
+
+                  Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: String(selRow.modelData.label || "")
+                    color: selRow.modelData.selected ? win.activeRingColor : win.fg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: Boolean(selRow.modelData.selected)
+                  }
+
+                  Text {
+                    visible: Boolean(selRow.modelData.selected)
+                    textFormat: Text.PlainText
+                    text: "\u2713"
+                    color: win.activeRingColor
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: true
+                  }
+                }
+
+                MouseArea {
+                  id: selRowMa
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: {
+                    if (hudService) {
+                      if (win.openSelectKind === "model") hudService.setModel(selRow.modelData.id)
+                      else if (win.openSelectKind === "voice") hudService.setVoice(selRow.modelData.id)
+                      else if (win.openSelectKind === "speed") hudService.setVoiceSpeed(selRow.modelData.numVal)
+                    }
+                    win.closeSelectMenu()
                   }
                 }
               }

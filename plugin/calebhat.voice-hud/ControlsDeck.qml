@@ -16,7 +16,7 @@ ColumnLayout {
   readonly property color errCol: "#F43F5E"
   readonly property color accentCol: win.activeRingColor
 
-  spacing: 6
+  spacing: 7
 
   function plainTip(raw) {
     return String(raw || "").replace(/[<>]/g, "").slice(0, 200)
@@ -34,41 +34,59 @@ ColumnLayout {
     property color accent: win.activeRingColor
     property bool tileActive: false
     property bool tileMuted: false
+    property bool showDot: false
     property string tip: ""
-    property int tileHeight: 26
+    property int tileHeight: 28
     property int labelSize: Style.font.caption - 1
     signal triggered(var mouse)
 
     Layout.fillWidth: true
+    Layout.minimumWidth: tileRow.implicitWidth + 14
     height: tileHeight
     radius: 7
-    scale: tileMouse.pressed ? 0.975 : 1.0
+    scale: tileMouse.pressed ? 0.97 : 1.0
     color: {
-      if (tileMuted) return tileMouse.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.13) : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.06)
-      var baseA = tileActive ? 0.24 : 0.12
-      return Qt.rgba(accent.r, accent.g, accent.b, tileMouse.containsMouse ? Math.min(0.32, baseA + 0.08) : baseA)
+      if (tileMuted) return tileMouse.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.14) : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.065)
+      var baseA = tileActive ? 0.25 : 0.13
+      return Qt.rgba(accent.r, accent.g, accent.b, tileMouse.containsMouse ? Math.min(0.34, baseA + 0.08) : baseA)
     }
     border.width: 1
     border.color: tileMuted
       ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, tileMouse.containsMouse ? 0.28 : 0.14)
-      : Qt.rgba(accent.r, accent.g, accent.b, tileActive ? 0.72 : (tileMouse.containsMouse ? 0.58 : 0.34))
+      : Qt.rgba(accent.r, accent.g, accent.b, tileActive ? 0.76 : (tileMouse.containsMouse ? 0.62 : 0.36))
 
     Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+    Behavior on border.color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     Behavior on scale { NumberAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
 
-    Text {
-      anchors.fill: parent
-      anchors.leftMargin: 6
-      anchors.rightMargin: 6
-      horizontalAlignment: Text.AlignHCenter
-      verticalAlignment: Text.AlignVCenter
-      elide: Text.ElideRight
-      textFormat: Text.PlainText
-      text: tile.label
-      color: tile.tileMuted ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.84) : tile.accent
-      font.family: Style.font.family
-      font.pixelSize: tile.labelSize
-      font.bold: !tile.tileMuted || tile.tileActive
+    Row {
+      id: tileRow
+      anchors.centerIn: parent
+      spacing: 5
+
+      Rectangle {
+        visible: tile.showDot
+        anchors.verticalCenter: parent.verticalCenter
+        width: 6
+        height: 6
+        radius: 3
+        color: tile.tileActive ? tile.accent : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.35)
+        Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+      }
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, Math.max(20, tile.width - (tile.showDot ? 23 : 12)))
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: tile.label
+        color: tile.tileMuted ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.88) : tile.accent
+        font.family: Style.font.family
+        font.pixelSize: tile.labelSize
+        font.bold: !tile.tileMuted || tile.tileActive
+      }
     }
 
     MouseArea {
@@ -83,18 +101,18 @@ ColumnLayout {
     }
   }
 
-  // 1. Mode Switcher + Daemon Connection + Ghost Cursor Toggle
+  // 1. Mode Switcher + Ghost Cursor Toggle
   RowLayout {
     Layout.fillWidth: true
-    spacing: 5
+    spacing: 6
 
     Rectangle {
       implicitWidth: modeRow.implicitWidth + 6
-      height: 26
-      radius: 7
-      color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.06)
+      height: 28
+      radius: 8
+      color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.065)
       border.width: 1
-      border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.10)
+      border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.12)
 
       Row {
         id: modeRow
@@ -105,33 +123,41 @@ ColumnLayout {
           model: hudService ? hudService.availableModes : []
 
           Rectangle {
+            id: modePill
             required property var modelData
             readonly property bool selected: !!(hudService && hudService.hudMode === modelData.id)
-            width: modeLbl.implicitWidth + 12
-            height: 20
-            radius: 5
+            width: modeLbl.implicitWidth + 16
+            height: 22
+            radius: 6
+            scale: modeMouse.pressed ? 0.96 : 1.0
             color: selected
               ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.26)
-              : "transparent"
+              : (modeMouse.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08) : "transparent")
+            border.width: selected ? 1 : 0
+            border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.45)
+
+            Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
 
             Text {
               id: modeLbl
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: String(modelData.label || modelData.id)
-              color: selected ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.65)
+              text: String(modePill.modelData.label || modePill.modelData.id)
+              color: modePill.selected ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption - 1
-              font.bold: selected
+              font.bold: modePill.selected
             }
 
             MouseArea {
+              id: modeMouse
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: win.showTip(parent, "Switch mode to " + String(modelData.label || modelData.id))
-              onExited: win.hideTip(parent)
-              onClicked: if (hudService) hudService.setMode(modelData.id)
+              onEntered: win.showTip(modePill, "Switch mode to " + String(modePill.modelData.label || modePill.modelData.id))
+              onExited: win.hideTip(modePill)
+              onClicked: if (hudService) hudService.setMode(modePill.modelData.id)
             }
           }
         }
@@ -140,48 +166,70 @@ ColumnLayout {
 
     Item { Layout.fillWidth: true }
 
-    // Ghost Cursor Overlay Toggle
+    // Ghost Cursor Overlay Toggle (fixed explicit id so child bindings resolve cleanly)
     Rectangle {
-      readonly property bool on: !!(hudService && hudService.ghostCursorEnabled)
-      implicitWidth: ghostLbl.implicitWidth + 12
-      height: 26
-      radius: 7
-      color: on
-        ? Qt.rgba(deck.skyCol.r, deck.skyCol.g, deck.skyCol.b, 0.16)
-        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.06)
+      id: ghostToggle
+      readonly property bool isOn: !!(hudService && hudService.ghostCursorEnabled)
+      implicitWidth: ghostRow.implicitWidth + 16
+      height: 28
+      radius: 8
+      scale: ghostMouse.pressed ? 0.96 : 1.0
+      color: ghostToggle.isOn
+        ? Qt.rgba(deck.skyCol.r, deck.skyCol.g, deck.skyCol.b, ghostMouse.containsMouse ? 0.24 : 0.16)
+        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, ghostMouse.containsMouse ? 0.12 : 0.065)
       border.width: 1
-      border.color: on
-        ? Qt.rgba(deck.skyCol.r, deck.skyCol.g, deck.skyCol.b, 0.45)
-        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.14)
+      border.color: ghostToggle.isOn
+        ? Qt.rgba(deck.skyCol.r, deck.skyCol.g, deck.skyCol.b, ghostMouse.containsMouse ? 0.68 : 0.48)
+        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.16)
 
-      Text {
-        id: ghostLbl
+      Behavior on color { ColorAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
+      Behavior on border.color { ColorAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
+      Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+
+      Row {
+        id: ghostRow
         anchors.centerIn: parent
-        textFormat: Text.PlainText
-        text: on ? "Ghost On" : "Ghost Off"
-        color: on ? deck.skyCol : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.62)
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption - 1
-        font.bold: on
+        spacing: 5
+
+        Rectangle {
+          anchors.verticalCenter: parent.verticalCenter
+          width: 6
+          height: 6
+          radius: 3
+          color: ghostToggle.isOn ? deck.skyCol : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.35)
+          Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+        }
+
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: ghostToggle.isOn ? "Ghost On" : "Ghost Off"
+          color: ghostToggle.isOn ? deck.skyCol : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption - 1
+          font.bold: ghostToggle.isOn
+        }
       }
 
       MouseArea {
+        id: ghostMouse
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onEntered: win.showTip(parent, "Toggle click-through Ghost Cursor overlay while agents act on screen")
-        onExited: win.hideTip(parent)
+        onEntered: win.showTip(ghostToggle, "Toggle click-through Ghost Cursor overlay while agents act on screen")
+        onExited: win.hideTip(ghostToggle)
         onClicked: if (hudService) hudService.toggleGhostCursor()
       }
     }
   }
 
-  // 2. Primary Voice Controls: Push-to-Talk, Hands-Free VAD, Mute, Stop
+  // 2. Primary Voice Controls: Push-to-Talk, Hands-Free VAD, Mute, Stop (zero truncation!)
   RowLayout {
     Layout.fillWidth: true
-    spacing: 4
+    spacing: 5
 
     ActionTile {
+      Layout.preferredWidth: 100
       label: (win.curStatus === "listening") ? "Send" : "Push-to-Talk"
       accent: (win.curStatus === "listening") ? deck.listenCol : win.activeRingColor
       tileActive: win.curStatus === "listening"
@@ -192,17 +240,20 @@ ColumnLayout {
     }
 
     ActionTile {
-      label: (hudService && hudService.handsFree) ? "Hands-Free On" : "Hands-Free"
+      Layout.preferredWidth: 106
+      label: "Hands-Free"
+      showDot: true
       accent: deck.listenCol
       tileActive: !!(hudService && hudService.handsFree)
       tileMuted: !(hudService && hudService.handsFree)
-      tip: "Toggle continuous voice activity detection (VAD)"
+      tip: (hudService && hudService.handsFree) ? "Hands-Free VAD is ON — click to disable" : "Enable continuous voice activity detection (VAD)"
       onTriggered: function() {
         if (hudService) hudService.toggleHandsFree()
       }
     }
 
     ActionTile {
+      Layout.preferredWidth: 62
       label: (hudService && hudService.muted) ? "Muted" : "Mute"
       accent: deck.amberCol
       tileActive: !!(hudService && hudService.muted)
@@ -214,6 +265,7 @@ ColumnLayout {
     }
 
     ActionTile {
+      Layout.preferredWidth: 56
       label: "Stop"
       accent: deck.errCol
       tileActive: win.isBusy
@@ -229,7 +281,7 @@ ColumnLayout {
   ColumnLayout {
     visible: !!(hudService && hudService.customActions && hudService.customActions.length > 0)
     Layout.fillWidth: true
-    spacing: 4
+    spacing: 5
 
     RowLayout {
       Layout.fillWidth: true
@@ -238,27 +290,52 @@ ColumnLayout {
       Text {
         textFormat: Text.PlainText
         text: "ACTIONS"
-        color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.52)
+        color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.58)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption - 2
-        font.letterSpacing: 1.0
+        font.letterSpacing: 1.1
         font.bold: true
       }
 
       Item { Layout.fillWidth: true }
 
-      Text {
+      Rectangle {
         visible: !!(hudService && hudService.customActions && hudService.customActions.length > 4)
-        textFormat: Text.PlainText
-        text: deck.actionsExpanded ? "Less \u25B4" : ("All (" + (hudService ? hudService.customActions.length : 0) + ") \u25BE")
-        color: win.activeRingColor
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption - 2
-        font.bold: true
+        implicitWidth: moreRow.implicitWidth + 10
+        height: 18
+        radius: 5
+        color: moreMouse.containsMouse ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.16) : "transparent"
+        Behavior on color { ColorAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+
+        Row {
+          id: moreRow
+          anchors.centerIn: parent
+          spacing: 3
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: deck.actionsExpanded ? "Less" : ("All (" + (hudService ? hudService.customActions.length : 0) + ")")
+            color: win.activeRingColor
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption - 2
+            font.bold: true
+          }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "\u25BE"
+            color: win.activeRingColor
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption - 2
+            rotation: deck.actionsExpanded ? 180 : 0
+            Behavior on rotation { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+          }
+        }
 
         MouseArea {
+          id: moreMouse
           anchors.fill: parent
-          anchors.margins: -3
+          hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: deck.actionsExpanded = !deck.actionsExpanded
         }
@@ -268,8 +345,8 @@ ColumnLayout {
     GridLayout {
       Layout.fillWidth: true
       columns: 2
-      rowSpacing: 4
-      columnSpacing: 4
+      rowSpacing: 5
+      columnSpacing: 5
 
       Repeater {
         model: {

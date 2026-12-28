@@ -194,10 +194,16 @@ PanelWindow {
         Item { Layout.fillWidth: true }
 
         Rectangle {
-          width: 24
-          height: 22
-          radius: 6
-          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+          id: flipZenBtn
+          width: 26
+          height: 24
+          radius: 7
+          scale: flipMouse.pressed ? 0.94 : 1.0
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, flipMouse.containsMouse ? 0.16 : 0.08)
+          border.width: 1
+          border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, flipMouse.containsMouse ? 0.26 : 0.12)
+          Behavior on color { ColorAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
           Text {
             anchors.centerIn: parent
             textFormat: Text.PlainText
@@ -207,8 +213,12 @@ PanelWindow {
             font.pixelSize: 12
           }
           MouseArea {
+            id: flipMouse
             anchors.fill: parent
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onEntered: win.showTip(flipZenBtn, "Swap console & core sides")
+            onExited: win.hideTip(flipZenBtn)
             onClicked: if (hudService) hudService.flipZenSide()
           }
         }
@@ -217,7 +227,7 @@ PanelWindow {
       Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.preferredHeight: 210
+        Layout.minimumHeight: 150
 
         VoiceCoreCanvas {
           id: mainCore
@@ -229,7 +239,7 @@ PanelWindow {
           micLevel: win.effLevel
           handsFree: !!(hudService && hudService.handsFree)
           compact: false
-          active: win.zenDocked
+          active: win.zenDocked && !win.hideForFullscreen
           accentColor: win.acc
           fgColor: win.fg
           bgColor: win.bg
@@ -244,19 +254,20 @@ PanelWindow {
 
       ColumnLayout {
         Layout.fillWidth: true
-        spacing: 6
+        spacing: 7
 
         RowLayout {
           Layout.fillWidth: true
           spacing: 8
 
           Rectangle {
-            height: 22
-            implicitWidth: stateBadgeTxt.implicitWidth + 16
-            radius: 11
-            color: Qt.rgba(win.stateAccent.r, win.stateAccent.g, win.stateAccent.b, 0.20)
+            height: 24
+            implicitWidth: stateBadgeTxt.implicitWidth + 18
+            radius: 12
+            color: Qt.rgba(win.stateAccent.r, win.stateAccent.g, win.stateAccent.b, 0.22)
             border.width: 1
-            border.color: Qt.rgba(win.stateAccent.r, win.stateAccent.g, win.stateAccent.b, 0.65)
+            border.color: Qt.rgba(win.stateAccent.r, win.stateAccent.g, win.stateAccent.b, 0.68)
+            Behavior on color { ColorAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
 
             Text {
               id: stateBadgeTxt
@@ -276,8 +287,8 @@ PanelWindow {
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            text: (hudService ? hudService.modeLabel().toUpperCase() : "ASSISTANT") + " · " + (hudService ? hudService.modelLabel().toUpperCase() : "DEFAULT")
-            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.62)
+            text: (hudService ? hudService.modeLabel().toUpperCase() : "ASSISTANT") + " \u00B7 " + (hudService ? hudService.modelLabel().toUpperCase() : "DEFAULT")
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption - 1
             font.letterSpacing: 0.8
@@ -286,9 +297,9 @@ PanelWindow {
 
         Rectangle {
           Layout.fillWidth: true
-          height: 3
+          height: 4
           radius: 2
-          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.10)
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.12)
 
           Rectangle {
             anchors.left: parent.left
@@ -297,15 +308,17 @@ PanelWindow {
             width: parent.width * Math.max(0.08, Math.min(1.0, mainCore.smoothLevel))
             radius: 2
             color: win.stateAccent
+            Behavior on width { NumberAnimation { duration: Style.duration(80); easing.type: Easing.OutCubic } }
           }
         }
 
         Text {
           Layout.fillWidth: true
+          Layout.bottomMargin: 2
           elide: Text.ElideRight
           textFormat: Text.PlainText
           text: win.subHint
-          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.50)
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.68)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption - 1
         }

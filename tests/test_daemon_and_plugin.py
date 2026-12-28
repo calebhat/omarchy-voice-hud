@@ -316,3 +316,32 @@ def test_qml_copy_paste_and_bar_status_features() -> None:
     assert "copyMessageAt(" in ov
 
     assert "property string hudStatus:" in bar
+
+
+def test_qml_dropdown_selects_and_polish_guards() -> None:
+    plugin_dir = REPO_ROOT / "plugin" / "calebhat.voice-hud"
+    svc = (plugin_dir / "Service.qml").read_text(encoding="utf-8")
+    ov = (plugin_dir / "VoiceOverlay.qml").read_text(encoding="utf-8")
+    deck = (plugin_dir / "ControlsDeck.qml").read_text(encoding="utf-8")
+    canvas = (plugin_dir / "VoiceCoreCanvas.qml").read_text(encoding="utf-8")
+
+    # Direct setters + chatHistory fix in Service.qml
+    assert "function setModel(" in svc
+    assert "function setVoice(" in svc
+    assert "var list = chatHistory || []" in svc
+
+    # Apple-style dropdown selects replace click-to-cycle chips in VoiceOverlay.qml
+    assert "property string openSelectKind:" in ov
+    assert "id: hudSelectPopover" in ov
+    assert "toggleSelectMenu(\"model\"" in ov
+    assert "toggleSelectMenu(\"voice\"" in ov
+    assert "toggleSelectMenu(\"speed\"" in ov
+    assert "click to cycle" not in ov.lower()
+
+    # Ghost toggle explicit id binding prevents ReferenceError: on is not defined
+    assert "id: ghostToggle" in deck
+    assert "ghostToggle.isOn" in deck
+
+    # 60fps active + low-power idle throttling on VoiceCoreCanvas
+    assert "interval: core.isFast ? 16 : 66" in canvas
+    assert "core.opacity > 0.01" in canvas

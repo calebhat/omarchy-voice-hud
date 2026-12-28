@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "calebhat.voice-hud",
+  "name": "Omarchy Voice HUD",
+  "version": "1.0.0",
+  "author": "calebhat",
+  "description": "Floating draggable Wayland voice assistant HUD, audio-reactive orb, pluggable action deck, and click-through Ghost Cursor overlay for Omarchy / Quickshell.",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Voice HUD",
+    "description": "Toggle the Omarchy Voice HUD overlay or expand the voice panel",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

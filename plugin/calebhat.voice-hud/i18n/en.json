@@ -1,0 +1,7 @@
+{
+  "barTooltipOff": "Voice HUD (Off) — Click to start voice assistant",
+  "barTooltipOn": "Voice HUD (Running) — Left-click: stop · Right-click: expand HUD",
+  "title": "Voice HUD",
+  "handsFree": "Hands-Free",
+  "placeholder": "Ask your agent anything..."
+}

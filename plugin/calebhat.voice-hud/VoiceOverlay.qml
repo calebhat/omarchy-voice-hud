@@ -1,0 +1,1399 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
+import qs.Commons
+import qs.Commons as Commons
+
+PanelWindow {
+  id: win
+
+  required property var hudService
+
+  Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  WlrLayershell.namespace: "calebhat-voice-hud"
+  WlrLayershell.layer: win.zenDocked ? WlrLayer.Bottom : WlrLayer.Overlay
+  WlrLayershell.keyboardFocus: (win.showHere && !win.hideForFullscreen && (win.zenDocked || win.isExpanded))
+    ? WlrKeyboardFocus.OnDemand
+    : WlrKeyboardFocus.None
+  exclusionMode: ExclusionMode.Ignore
+  color: "transparent"
+
+  anchors {
+    top: true
+    bottom: true
+    left: true
+    right: true
+  }
+
+  readonly property int screenW: win.screen ? win.screen.width : 1920
+  readonly property int screenH: win.screen ? win.screen.height : 1080
+  readonly property int topInset: (Style.bar && Style.bar.sizeHorizontal ? Style.bar.sizeHorizontal : 32) + 12
+  readonly property int margin: 20
+  readonly property int zenEdgeMargin: 18
+
+  // Show only on the focused monitor (or first monitor as fallback)
+  readonly property var hyprMonitor: win.screen ? Hyprland.monitorFor(win.screen) : null
+  readonly property bool isPrimaryDisplay: {
+    var focused = Hyprland.focusedMonitor
+    if (focused && hyprMonitor) return focused.id === hyprMonitor.id
+    var screens = Quickshell.screens
+    return screens && screens.length > 0 && screens[0] === win.screen
+  }
+  readonly property bool showHere: !!(hudService && hudService.overlayVisible && isPrimaryDisplay)
+
+  // Optional ultrawide Zen Focus siderail docking
+  readonly property bool zenAvailable: Boolean(
+    hudService
+    && hudService.zenActive
+    && hudService.zenPad >= 260
+    && win.screenW >= 2400
+  )
+  readonly property bool zenDocked: Boolean(
+    showHere
+    && zenAvailable
+    && hudService.zenDockEnabled
+  )
+  readonly property string zenSide: (hudService && hudService.zenSide === "left") ? "left" : "right"
+  readonly property bool hideForFullscreen: Boolean(hudService && hudService.activeWorkspaceFullscreen)
+
+  visible: showHere && (!hideForFullscreen || winSurface.opacity > 0.01)
+  mask: Region {
+    item: (win.showHere && !win.hideForFullscreen) ? interactiveRoot : emptyMask
+  }
+
+  Item {
+    id: emptyMask
+    width: 0
+    height: 0
+  }
+
+  // Theme colors
+  readonly property color bg: Commons.Color.background
+  readonly property color fg: Commons.Color.foreground
+  readonly property color acc: Commons.Color.accent
+  readonly property color primaryModeColor: acc
+  readonly property color altModeColor: "#58C4DC"
+  readonly property color listenColor: "#38D39F"
+  readonly property color warnColor: "#F59E0B"
+  readonly property color errColor: "#F43F5E"
+
+  readonly property string curStatus: hudService ? (hudService.previewState || hudService.hudStatus) : "idle"
+  readonly property string curMode: hudService ? hudService.hudMode : "assistant"
+  readonly property bool isExpanded: !!(hudService && hudService.expanded)
+  readonly property bool showCard: win.zenDocked || win.isExpanded
+  readonly property bool isBusy: curStatus === "listening" || curStatus === "transcribing" || curStatus === "thinking" || curStatus === "speaking"
+
+  readonly property color activeRingColor: {
+    if (!hudService || !hudService.daemonConnected) return errColor
+    if (curStatus === "listening") return listenColor
+    if (curStatus === "transcribing" || curStatus === "thinking") return warnColor
+    if (curStatus === "speaking") return acc
+    if (curStatus === "error") return errColor
+    return curMode === "assistant" ? primaryModeColor : altModeColor
+  }
+
+  readonly property string statusText: {
+    if (!hudService || !hudService.daemonConnected) return "Connecting..."
+    if (curStatus === "listening") return "Listening"
+    if (curStatus === "transcribing") return "Transcribing..."
+    if (curStatus === "thinking") return "Thinking..."
+    if (curStatus === "speaking") return "Speaking"
+    if (curStatus === "error") return "Error"
+    return hudService ? hudService.modeLabel() : "Ready"
+  }
+
+  readonly property int orbSize: 66
+  readonly property int floatCardW: 368
+  readonly property int floatCardH: 450
+
+  readonly property int zenRailW: Math.max(
+    260,
+    (hudService
+      ? (zenSide === "right" ? (hudService.zenPadRight > 0 ? hudService.zenPadRight : hudService.zenPad) : hudService.zenPad)
+      : 360) - zenEdgeMargin * 2
+  )
+  readonly property int zenRailX: (zenSide === "left") ? zenEdgeMargin : (screenW - zenRailW - zenEdgeMargin)
+  readonly property int zenRailY: (zenSide === "left") ? (hudService ? hudService.leftZenTopY : 640) : 522
+  readonly property int zenRailH: Math.max(280, screenH - zenRailY - 270)
+
+  // Persisted or default bottom-right orb coordinates
+  property real orbX: screenW - orbSize - margin
+  property real orbY: screenH - orbSize - margin
+  property bool posInitialized: false
+
+  function syncPosFromService() {
+    if (!hudService) return
+    if (hudService.posX >= 0 && hudService.posY >= 0) {
+      orbX = clampX(hudService.posX)
+      orbY = clampY(hudService.posY)
+    } else {
+      orbX = screenW - orbSize - margin
+      orbY = screenH - orbSize - margin
+    }
+    posInitialized = true
+  }
+
+  function clampX(val) {
+    return Math.max(margin, Math.min(screenW - orbSize - margin, val))
+  }
+
+  function clampY(val) {
+    return Math.max(topInset, Math.min(screenH - orbSize - margin, val))
+  }
+
+  Component.onCompleted: syncPosFromService()
+  onScreenWChanged: if (posInitialized) orbX = clampX(orbX); else syncPosFromService()
+  onScreenHChanged: if (posInitialized) orbY = clampY(orbY); else syncPosFromService()
+
+  Connections {
+    target: hudService
+    function onPosXChanged() {
+      if (!orbDragArea.dragActive && !headerDragArea.dragActive && hudService.posX >= 0) {
+        win.orbX = win.clampX(hudService.posX)
+      }
+    }
+    function onPosYChanged() {
+      if (!orbDragArea.dragActive && !headerDragArea.dragActive && hudService.posY >= 0) {
+        win.orbY = win.clampY(hudService.posY)
+      }
+    }
+  }
+
+  readonly property bool openLeft: (orbX + orbSize / 2) > (screenW / 2)
+  readonly property bool openUp: (orbY + orbSize / 2) > (screenH / 2)
+
+  readonly property real floatPanelX: {
+    var raw = openLeft ? (orbX + orbSize - floatCardW) : orbX
+    return Math.max(margin, Math.min(screenW - floatCardW - margin, raw))
+  }
+  readonly property real floatPanelY: {
+    var raw = openUp ? (orbY - floatCardH - 10) : (orbY + orbSize + 10)
+    return Math.max(topInset, Math.min(screenH - floatCardH - margin, raw))
+  }
+
+  readonly property real activeCardX: win.zenDocked ? win.zenRailX : win.floatPanelX
+  readonly property real activeCardY: win.zenDocked ? win.zenRailY : win.floatPanelY
+  readonly property int activeCardW: win.zenDocked ? win.zenRailW : win.floatCardW
+  readonly property int activeCardH: win.zenDocked ? win.zenRailH : win.floatCardH
+  readonly property bool compactCard: activeCardW < 355
+
+  // Inline hover tooltip state (bounded cleanly inside hudCard)
+  property var tipTarget: null
+  property string tipText: ""
+  property bool tipVisible: false
+  property real tipAnchorX: 0
+  property real tipAnchorY: 0
+  property real tipAnchorH: 0
+
+  Timer {
+    id: tipDelayTimer
+    interval: 300
+    repeat: false
+    onTriggered: {
+      if (win.tipTarget && win.tipText.length > 0) win.tipVisible = true
+    }
+  }
+
+  function showTip(item, text) {
+    if (!item || !text) return
+    tipTarget = item
+    tipText = text
+    var pt = item.mapToItem(hudCard, item.width / 2, 0)
+    tipAnchorX = pt.x
+    tipAnchorY = pt.y
+    tipAnchorH = item.height
+    if (!tipVisible) tipDelayTimer.restart()
+  }
+
+  function hideTip(item) {
+    if (item && tipTarget !== item) return
+    tipDelayTimer.stop()
+    tipVisible = false
+    tipTarget = null
+  }
+
+  Item {
+    id: winSurface
+    anchors.fill: parent
+    opacity: win.hideForFullscreen ? 0.0 : 1.0
+    Behavior on opacity { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+
+    readonly property bool pillVisible: !win.zenDocked && !win.isExpanded && (win.isBusy || orbHover.containsMouse || (hudService && hudService.handsFree))
+    readonly property int pillChipWidth: winSurface.pillVisible ? Math.min(136, statusPill.implicitWidth) : 0
+
+    // Tight interactive bounding box for Wayland input mask (100% click-through outside)
+    Item {
+      id: interactiveRoot
+      x: win.zenDocked
+        ? win.zenRailX
+        : (win.isExpanded
+            ? Math.min(win.floatPanelX, win.orbX)
+            : Math.max(win.margin, win.openLeft ? (win.orbX - winSurface.pillChipWidth - 8) : win.orbX))
+      y: win.zenDocked
+        ? win.zenRailY
+        : (win.isExpanded ? Math.min(win.floatPanelY, win.orbY) : win.orbY)
+      width: win.zenDocked
+        ? win.zenRailW
+        : (win.isExpanded
+            ? (Math.max(win.floatPanelX + win.floatCardW, win.orbX + win.orbSize) - x)
+            : (win.orbSize + (winSurface.pillVisible ? (winSurface.pillChipWidth + 8) : 0)))
+      height: win.zenDocked
+        ? win.zenRailH
+        : (win.isExpanded
+            ? (Math.max(win.floatPanelY + win.floatCardH, win.orbY + win.orbSize) - y)
+            : win.orbSize)
+    }
+
+    // Compact status pill beside floating orb
+    Rectangle {
+      id: statusPill
+      visible: winSurface.pillVisible
+      x: win.openLeft ? (win.orbX - width - 8) : (win.orbX + win.orbSize + 8)
+      y: win.orbY + (win.orbSize - height) / 2
+      implicitWidth: pillRow.implicitWidth + 18
+      height: 30
+      radius: 15
+      color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, 0.90)
+      border.width: 1
+      border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.55)
+
+      RowLayout {
+        id: pillRow
+        anchors.centerIn: parent
+        spacing: 6
+
+        Rectangle {
+          width: 7
+          height: 7
+          radius: 4
+          color: win.activeRingColor
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          text: win.statusText
+          color: win.fg
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+
+        Text {
+          visible: !!(hudService && hudService.handsFree)
+          textFormat: Text.PlainText
+          text: "HF"
+          color: win.listenColor
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption - 1
+          font.bold: true
+        }
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: if (hudService) hudService.toggleExpanded()
+      }
+    }
+
+    // Floating draggable corner orb
+    Item {
+      id: orbWrapper
+      visible: !win.zenDocked
+      x: win.orbX
+      y: win.orbY
+      width: win.orbSize
+      height: win.orbSize
+
+      Rectangle {
+        id: pulseRing
+        anchors.centerIn: parent
+        width: win.orbSize + (win.curStatus === "listening" ? (6 + (hudService ? hudService.micLevel * 18 : 0)) : (win.isBusy ? 8 : 0))
+        height: width
+        radius: width / 2
+        color: "transparent"
+        border.width: win.isBusy ? 2.5 : 0
+        border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.55)
+        opacity: win.isBusy ? 0.9 : 0.0
+
+        Behavior on width {
+          NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic }
+        }
+        Behavior on opacity {
+          NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+        }
+      }
+
+      Rectangle {
+        id: orbBody
+        anchors.fill: parent
+        radius: width / 2
+        color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, 0.92)
+        border.width: win.isBusy ? 2.5 : 1.5
+        border.color: orbHover.containsMouse || win.isBusy
+          ? win.activeRingColor
+          : Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.65)
+        scale: orbDragArea.pressed ? 0.95 : 1.0
+
+        Behavior on scale {
+          NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
+        }
+        Behavior on border.color {
+          ColorAnimation { duration: Style.duration(180) }
+        }
+
+        VoiceCoreCanvas {
+          anchors.fill: parent
+          anchors.margins: 2
+          visualStatus: win.curStatus
+          visualMode: win.curMode
+          micLevel: (hudService && hudService.previewState === "listening") ? 0.72 : (hudService ? hudService.micLevel : 0.0)
+          handsFree: !!(hudService && hudService.handsFree)
+          compact: true
+          active: win.showHere && !win.zenDocked
+          accentColor: win.acc
+          fgColor: win.fg
+          bgColor: win.bg
+        }
+
+        Rectangle {
+          visible: !!(hudService && hudService.handsFree)
+          width: 10
+          height: 10
+          radius: 5
+          anchors.top: parent.top
+          anchors.right: parent.right
+          anchors.topMargin: 2
+          anchors.rightMargin: 2
+          color: win.listenColor
+          border.width: 1.5
+          border.color: win.bg
+        }
+
+        Rectangle {
+          visible: !!(hudService && hudService.muted)
+          width: 10
+          height: 10
+          radius: 5
+          anchors.bottom: parent.bottom
+          anchors.right: parent.right
+          anchors.bottomMargin: 2
+          anchors.rightMargin: 2
+          color: win.warnColor
+          border.width: 1.5
+          border.color: win.bg
+        }
+
+        MouseArea {
+          id: orbHover
+          anchors.fill: parent
+          hoverEnabled: true
+          acceptedButtons: Qt.NoButton
+        }
+
+        MouseArea {
+          id: orbDragArea
+          anchors.fill: parent
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+          property bool dragActive: false
+          property real pressGlobalX: 0
+          property real pressGlobalY: 0
+          property real startOrbX: 0
+          property real startOrbY: 0
+
+          onPressed: function(mouse) {
+            var pt = mapToItem(winSurface, mouse.x, mouse.y)
+            pressGlobalX = pt.x
+            pressGlobalY = pt.y
+            startOrbX = win.orbX
+            startOrbY = win.orbY
+            dragActive = false
+          }
+
+          onPositionChanged: function(mouse) {
+            if (!(mouse.buttons & Qt.LeftButton)) return
+            var pt = mapToItem(winSurface, mouse.x, mouse.y)
+            var dx = pt.x - pressGlobalX
+            var dy = pt.y - pressGlobalY
+            if (!dragActive && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+              dragActive = true
+            }
+            if (dragActive) {
+              win.orbX = win.clampX(startOrbX + dx)
+              win.orbY = win.clampY(startOrbY + dy)
+            }
+          }
+
+          onReleased: function(mouse) {
+            if (dragActive) {
+              dragActive = false
+              if (hudService) hudService.savePosition(win.orbX, win.orbY)
+              return
+            }
+            if (!hudService) return
+            if (mouse.button === Qt.RightButton) {
+              hudService.toggleExpanded()
+            } else {
+              hudService.pttToggle()
+            }
+          }
+        }
+      }
+    }
+
+    // Expandable Floating HUD Card (or Zen Focus Siderail)
+    Rectangle {
+      id: hudCard
+      visible: win.showCard
+      x: win.activeCardX
+      y: win.activeCardY
+      width: win.activeCardW
+      height: win.activeCardH
+      radius: win.zenDocked ? 14 : 16
+      color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, win.zenDocked ? 0.80 : 0.97)
+      border.width: win.isBusy ? 1.8 : 1
+      border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, win.isBusy ? 0.82 : 0.52)
+      clip: true
+
+      Behavior on y {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
+      Behavior on width {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
+      Behavior on height {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
+      Behavior on border.color {
+        ColorAnimation { duration: Style.duration(180) }
+      }
+
+      ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 8
+
+        // 1. Header Bar
+        Rectangle {
+          Layout.fillWidth: true
+          height: 36
+          radius: 10
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.06)
+
+          MouseArea {
+            id: headerDragArea
+            anchors.fill: parent
+            enabled: !win.zenDocked
+            cursorShape: win.zenDocked ? Qt.ArrowCursor : (dragActive ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+            property bool dragActive: false
+            property real pressGlobalX: 0
+            property real pressGlobalY: 0
+            property real startOrbX: 0
+            property real startOrbY: 0
+
+            onPressed: function(mouse) {
+              var pt = mapToItem(winSurface, mouse.x, mouse.y)
+              pressGlobalX = pt.x
+              pressGlobalY = pt.y
+              startOrbX = win.orbX
+              startOrbY = win.orbY
+              dragActive = true
+            }
+            onPositionChanged: function(mouse) {
+              if (!dragActive) return
+              var pt = mapToItem(winSurface, mouse.x, mouse.y)
+              win.orbX = win.clampX(startOrbX + (pt.x - pressGlobalX))
+              win.orbY = win.clampY(startOrbY + (pt.y - pressGlobalY))
+            }
+            onReleased: function() {
+              dragActive = false
+              if (hudService) hudService.savePosition(win.orbX, win.orbY)
+            }
+          }
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 6
+            spacing: 6
+
+            VoiceCoreCanvas {
+              visible: !win.zenDocked
+              width: 28
+              height: 28
+              visualStatus: win.curStatus
+              visualMode: win.curMode
+              micLevel: (hudService && hudService.previewState === "listening") ? 0.72 : (hudService ? hudService.micLevel : 0.0)
+              compact: true
+              active: win.showCard && !win.zenDocked
+              accentColor: win.acc
+              fgColor: win.fg
+              bgColor: win.bg
+            }
+
+            Rectangle {
+              visible: win.zenDocked
+              width: 8
+              height: 8
+              radius: 4
+              color: win.activeRingColor
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: strings.t("title")
+              color: win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+
+            Text {
+              Layout.fillWidth: true
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              text: "· " + win.statusText
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.65)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            Rectangle {
+              visible: win.zenDocked
+              width: 24
+              height: 24
+              radius: 7
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F04E1}"
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: 13
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, "Swap console & core sides")
+                onExited: win.hideTip(parent)
+                onClicked: if (hudService) hudService.flipZenSide()
+              }
+            }
+
+            Rectangle {
+              visible: win.zenAvailable
+              width: 24
+              height: 24
+              radius: 7
+              color: win.zenDocked
+                ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.18)
+                : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: win.zenDocked ? "\u{F05AF}" : "\u{F0246}"
+                color: win.zenDocked ? win.activeRingColor : win.fg
+                font.family: Style.font.family
+                font.pixelSize: 13
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, win.zenDocked ? "Undock into floating overlay" : "Dock into Zen Focus siderail")
+                onExited: win.hideTip(parent)
+                onClicked: if (hudService) hudService.toggleZenDock()
+              }
+            }
+
+            Rectangle {
+              id: voiceReplyToggle
+              readonly property bool voiceOn: !(hudService && hudService.muted)
+              width: 52
+              height: 24
+              radius: 7
+              color: voiceOn
+                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.16)
+                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.24)
+              border.width: 1
+              border.color: voiceOn
+                ? Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.35)
+                : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.50)
+
+              Row {
+                anchors.centerIn: parent
+                spacing: 4
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: voiceReplyToggle.voiceOn ? "\u{F057E}" : "\u{F0581}"
+                  color: voiceReplyToggle.voiceOn ? win.listenColor : win.warnColor
+                  font.family: Style.font.family
+                  font.pixelSize: 12
+                }
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: voiceReplyToggle.voiceOn ? "On" : "Off"
+                  color: voiceReplyToggle.voiceOn ? win.listenColor : win.warnColor
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption - 1
+                  font.bold: true
+                }
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, voiceReplyToggle.voiceOn ? "Voice replies ON — click for text-only" : "Voice replies OFF — click to speak")
+                onExited: win.hideTip(parent)
+                onClicked: if (hudService) hudService.toggleMute()
+              }
+            }
+
+            Rectangle {
+              width: 24
+              height: 24
+              radius: 7
+              color: Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, 0.16)
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F0425}"
+                color: win.errColor
+                font.family: Style.font.family
+                font.pixelSize: 13
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, "Stop daemon & close overlay")
+                onExited: win.hideTip(parent)
+                onClicked: if (hudService) hudService.stopHud()
+              }
+            }
+
+            Rectangle {
+              visible: !win.zenDocked
+              width: 24
+              height: 24
+              radius: 7
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F0156}"
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: 13
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, "Collapse panel to floating orb")
+                onExited: win.hideTip(parent)
+                onClicked: if (hudService) hudService.toggleExpanded()
+              }
+            }
+          }
+        }
+
+        // 2. Pluggable Controls & Custom Action Deck
+        ControlsDeck {
+          Layout.fillWidth: true
+          hudService: win.hudService
+          win: win
+        }
+
+        // 3. Error Banner
+        Rectangle {
+          visible: !!(hudService && hudService.lastError && hudService.lastError.length > 0)
+          Layout.fillWidth: true
+          implicitHeight: errTxt.implicitHeight + 10
+          radius: 7
+          color: Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, 0.18)
+
+          Text {
+            id: errTxt
+            anchors.fill: parent
+            anchors.margins: 5
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: hudService ? hudService.lastError : ""
+            color: win.errColor
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        // 4. Scrollable Conversation Transcript + Generic Cards
+        Rectangle {
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          radius: 10
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.04)
+          clip: true
+
+          Flickable {
+            id: historyFlick
+            anchors.fill: parent
+            anchors.margins: 8
+            clip: true
+            flickableDirection: Flickable.VerticalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            contentWidth: width
+            contentHeight: historyCol.implicitHeight + 6
+
+            property bool stickToBottom: true
+
+            function scrollToBottom() {
+              contentY = Math.max(0, contentHeight - height)
+            }
+
+            onContentHeightChanged: {
+              if (stickToBottom) Qt.callLater(scrollToBottom)
+            }
+            onHeightChanged: {
+              if (stickToBottom) Qt.callLater(scrollToBottom)
+            }
+            onVisibleChanged: {
+              if (visible && stickToBottom) Qt.callLater(scrollToBottom)
+            }
+            onMovementEnded: {
+              stickToBottom = (contentHeight <= height) || (contentY >= contentHeight - height - 24)
+            }
+
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              onWheel: function(event) {
+                var dy = event.angleDelta.y !== 0 ? event.angleDelta.y * 0.45 : event.pixelDelta.y
+                var maxY = Math.max(0, historyFlick.contentHeight - historyFlick.height)
+                historyFlick.contentY = Math.max(0, Math.min(maxY, historyFlick.contentY - dy))
+                historyFlick.stickToBottom = (maxY <= 0) || (historyFlick.contentY >= maxY - 24)
+                event.accepted = true
+              }
+            }
+
+            Connections {
+              target: hudService
+              function onChatHistoryChanged() {
+                historyFlick.stickToBottom = true
+                Qt.callLater(historyFlick.scrollToBottom)
+              }
+            }
+
+            Column {
+              id: historyCol
+              width: historyFlick.width
+              spacing: 7
+
+              Repeater {
+                model: hudService ? hudService.chatHistory : []
+
+                Rectangle {
+                  id: msgBubble
+                  required property var modelData
+                  required property int index
+                  width: historyCol.width
+                  height: msgCol.implicitHeight + 12
+                  radius: 8
+                  color: modelData.role === "user"
+                    ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.14)
+                    : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.07)
+
+                  ColumnLayout {
+                    id: msgCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 6
+                    spacing: 3
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: {
+                        if (modelData.role === "user") {
+                          var tag = "You"
+                          if (modelData.attachments && modelData.attachments.length > 0) {
+                            tag += " · \u{F0100} " + modelData.attachments.length
+                          }
+                          return tag
+                        }
+                        return "Agent" + (modelData.duration ? (" · " + modelData.duration + "s") : "")
+                      }
+                      color: modelData.role === "user"
+                        ? win.activeRingColor
+                        : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.55)
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    Text {
+                      visible: modelData.role === "user"
+                      Layout.fillWidth: true
+                      wrapMode: Text.WordWrap
+                      textFormat: Text.PlainText
+                      text: String(modelData.text || "")
+                      color: win.fg
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.bodySmall + 1
+                      lineHeight: 1.28
+                    }
+
+                    ColumnLayout {
+                      visible: modelData.role !== "user"
+                      Layout.fillWidth: true
+                      spacing: 5
+
+                      Repeater {
+                        model: {
+                          if (modelData.role === "user") return []
+                          var raw = String(modelData.text || "")
+                          var parts = raw.split("\n")
+                          var out = []
+                          for (var i = 0; i < parts.length; i++) {
+                            var ln = parts[i].trim()
+                            if (ln.length > 0) out.push(ln)
+                          }
+                          return out
+                        }
+
+                        Item {
+                          id: msgLineItem
+                          required property string modelData
+                          readonly property bool isBullet: modelData.indexOf("• ") === 0
+                          readonly property bool isWhy: modelData.indexOf("↳ ") === 0
+                          readonly property bool isTip: modelData.indexOf("▸ ") === 0
+                          readonly property string stripped: (isBullet || isWhy || isTip) ? modelData.slice(2).trim() : modelData
+                          readonly property int splitIdx: {
+                            if (!isBullet) return -1
+                            var dash = stripped.indexOf(" — ")
+                            if (dash > 0 && dash <= 28) return dash
+                            var col = stripped.indexOf(": ")
+                            if (col > 0 && col <= 24) return col
+                            return -1
+                          }
+                          readonly property string bulletTitle: splitIdx > 0 ? stripped.slice(0, splitIdx) : ""
+                          readonly property string bulletBody: splitIdx > 0 ? stripped.slice(splitIdx + (stripped.indexOf(" — ") === splitIdx ? 3 : 2)).trim() : stripped
+
+                          Layout.fillWidth: true
+                          implicitHeight: isTip ? tipChip.implicitHeight : (isBullet ? bulletRow.implicitHeight : plainLine.implicitHeight)
+
+                          RowLayout {
+                            id: bulletRow
+                            visible: msgLineItem.isBullet
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            spacing: 6
+
+                            Text {
+                              textFormat: Text.PlainText
+                              text: "•"
+                              color: win.activeRingColor
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.bodySmall + 2
+                              font.bold: true
+                              Layout.alignment: Qt.AlignTop
+                            }
+
+                            ColumnLayout {
+                              Layout.fillWidth: true
+                              spacing: 2
+
+                              Text {
+                                visible: msgLineItem.bulletTitle.length > 0
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                textFormat: Text.PlainText
+                                text: msgLineItem.bulletTitle
+                                color: win.activeRingColor
+                                font.family: Style.font.family
+                                font.pixelSize: Style.font.caption + 1
+                                font.bold: true
+                              }
+
+                              Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                textFormat: Text.PlainText
+                                text: msgLineItem.bulletBody
+                                color: win.fg
+                                font.family: Style.font.family
+                                font.pixelSize: Style.font.bodySmall + 1
+                                lineHeight: 1.28
+                              }
+                            }
+                          }
+
+                          Rectangle {
+                            id: tipChip
+                            visible: msgLineItem.isTip
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            implicitHeight: tipText.implicitHeight + 12
+                            radius: 6
+                            color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.12)
+                            border.width: 1
+                            border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.30)
+
+                            Text {
+                              id: tipText
+                              anchors.fill: parent
+                              anchors.margins: 6
+                              anchors.leftMargin: 8
+                              anchors.rightMargin: 8
+                              wrapMode: Text.WordWrap
+                              textFormat: Text.PlainText
+                              text: msgLineItem.stripped
+                              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.94)
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.caption + 1
+                              lineHeight: 1.25
+                            }
+                          }
+
+                          Text {
+                            id: plainLine
+                            visible: !msgLineItem.isBullet && !msgLineItem.isTip
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: msgLineItem.isWhy ? 14 : 0
+                            wrapMode: Text.WordWrap
+                            textFormat: Text.PlainText
+                            text: msgLineItem.isWhy ? ("Why: " + msgLineItem.stripped) : msgLineItem.modelData
+                            color: msgLineItem.isWhy ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.72) : win.fg
+                            font.family: Style.font.family
+                            font.pixelSize: msgLineItem.isWhy ? (Style.font.caption + 1) : (Style.font.bodySmall + 1)
+                            lineHeight: 1.26
+                          }
+                        }
+                      }
+                    }
+
+                    // Generic Extensible Action Cards attached to assistant messages
+                    ColumnLayout {
+                      visible: !!(modelData.cards && modelData.cards.length > 0)
+                      Layout.fillWidth: true
+                      Layout.topMargin: 4
+                      spacing: 5
+
+                      Repeater {
+                        model: (modelData.cards && modelData.cards.length > 0) ? modelData.cards : []
+
+                        Rectangle {
+                          required property var modelData
+                          Layout.fillWidth: true
+                          implicitHeight: cardInner.implicitHeight + 12
+                          radius: 7
+                          color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.10)
+                          border.width: 1
+                          border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.32)
+
+                          ColumnLayout {
+                            id: cardInner
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 6
+                            spacing: 3
+
+                            Text {
+                              visible: Boolean(modelData.title)
+                              Layout.fillWidth: true
+                              wrapMode: Text.WordWrap
+                              textFormat: Text.PlainText
+                              text: String(modelData.title || "")
+                              color: win.activeRingColor
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.caption + 1
+                              font.bold: true
+                            }
+
+                            Text {
+                              visible: Boolean(modelData.body)
+                              Layout.fillWidth: true
+                              wrapMode: Text.WordWrap
+                              textFormat: Text.PlainText
+                              text: String(modelData.body || "")
+                              color: win.fg
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.caption
+                            }
+
+                            Flow {
+                              visible: !!(modelData.actions && modelData.actions.length > 0)
+                              Layout.fillWidth: true
+                              spacing: 4
+
+                              Repeater {
+                                model: (modelData.actions && modelData.actions.length > 0) ? modelData.actions : []
+
+                                Rectangle {
+                                  required property var modelData
+                                  height: 22
+                                  width: cardBtnLbl.implicitWidth + 12
+                                  radius: 5
+                                  color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.22)
+                                  border.width: 1
+                                  border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.50)
+
+                                  Text {
+                                    id: cardBtnLbl
+                                    anchors.centerIn: parent
+                                    textFormat: Text.PlainText
+                                    text: String(modelData.label || modelData.id || "Run")
+                                    color: win.fg
+                                    font.family: Style.font.family
+                                    font.pixelSize: Style.font.caption - 1
+                                    font.bold: true
+                                  }
+
+                                  MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (hudService) hudService.triggerCustomAction(modelData.id, modelData.payload || {})
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          Text {
+            visible: !hudService || !hudService.chatHistory || hudService.chatHistory.length === 0
+            anchors.centerIn: parent
+            width: parent.width - 24
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: "Click Talk or type a prompt below.\nConfigure any CLI agent with --agent-cmd."
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.45)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
+
+        // 5. Voice / Model / Speed / Reset Row
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: 5
+
+          Rectangle {
+            Layout.fillWidth: true
+            height: 32
+            radius: 9
+            color: win.isBusy
+              ? Qt.rgba(win.errColor.r, win.errColor.g, win.errColor.b, 0.25)
+              : Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.25)
+            border.width: 1
+            border.color: win.isBusy ? win.errColor : win.activeRingColor
+
+            Rectangle {
+              visible: win.curStatus === "listening"
+              anchors.left: parent.left
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              width: parent.width * (hudService ? hudService.micLevel : 0)
+              radius: 9
+              color: Qt.rgba(win.listenColor.r, win.listenColor.g, win.listenColor.b, 0.35)
+              Behavior on width { NumberAnimation { duration: 75 } }
+            }
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: {
+                if (win.curStatus === "listening") return "Send"
+                if (win.curStatus === "speaking" || win.curStatus === "thinking" || win.curStatus === "transcribing") return "Stop"
+                return "Talk"
+              }
+              color: win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(parent, win.curStatus === "listening" ? "Send voice recording" : (win.isBusy ? "Stop current turn" : "Push-to-Talk"))
+              onExited: win.hideTip(parent)
+              onClicked: {
+                if (!hudService) return
+                if (win.curStatus === "listening") {
+                  hudService.pttToggle()
+                } else if (win.isBusy) {
+                  hudService.stopAll()
+                } else {
+                  hudService.pttToggle()
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            width: win.compactCard ? 74 : 88
+            height: 32
+            radius: 9
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+            Text {
+              anchors.centerIn: parent
+              width: parent.width - 8
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              text: hudService ? hudService.modelLabel() : "Default"
+              color: win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(parent, "AI Model — click to cycle")
+              onExited: win.hideTip(parent)
+              onClicked: if (hudService) hudService.cycleModel()
+            }
+          }
+
+          Rectangle {
+            width: win.compactCard ? 50 : 60
+            height: 32
+            radius: 9
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+            Text {
+              anchors.centerIn: parent
+              width: parent.width - 8
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              text: hudService ? hudService.voiceLabel().split(" ")[0] : "Ava"
+              color: win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(parent, "TTS Voice — click to switch")
+              onExited: win.hideTip(parent)
+              onClicked: if (hudService) hudService.cycleVoice()
+            }
+          }
+
+          Rectangle {
+            id: speedChip
+            readonly property bool customSpeed: !!(hudService && Math.abs(hudService.voiceSpeed - 1.0) > 0.01)
+            width: win.compactCard ? 42 : 46
+            height: 32
+            radius: 9
+            color: customSpeed
+              ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.20)
+              : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+            border.width: speedArea.containsMouse || customSpeed ? 1 : 0
+            border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, speedArea.containsMouse ? 0.65 : 0.40)
+
+            Text {
+              anchors.centerIn: parent
+              width: parent.width - 6
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              text: hudService ? hudService.speedLabel() : "1.0x"
+              color: speedChip.customSpeed ? win.activeRingColor : win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: speedChip.customSpeed
+            }
+            MouseArea {
+              id: speedArea
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(parent, "Voice speed — click: cycle · scroll: ±0.1x · right-click: 1.0x")
+              onExited: win.hideTip(parent)
+              onClicked: function(mouse) {
+                if (!hudService) return
+                if (mouse.button === Qt.RightButton) {
+                  hudService.setVoiceSpeed(1.0)
+                } else {
+                  hudService.cycleVoiceSpeed()
+                }
+              }
+              onWheel: function(wheel) {
+                if (!hudService) return
+                var step = wheel.angleDelta.y > 0 ? 0.1 : -0.1
+                hudService.adjustVoiceSpeed(step)
+                wheel.accepted = true
+              }
+            }
+          }
+
+          Rectangle {
+            width: win.compactCard ? 28 : 30
+            height: 32
+            radius: 9
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "\u{F0450}"
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.78)
+              font.family: Style.font.family
+              font.pixelSize: 14
+            }
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(parent, "Reset conversation for this mode")
+              onExited: win.hideTip(parent)
+              onClicked: if (hudService) hudService.resetChat()
+            }
+          }
+        }
+
+        // 6. Prompt Input Row
+        Rectangle {
+          Layout.fillWidth: true
+          height: 34
+          radius: 9
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08)
+          border.width: promptInput.activeFocus ? 1 : 0
+          border.color: win.activeRingColor
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 6
+            spacing: 5
+
+            TextInput {
+              id: promptInput
+              Layout.fillWidth: true
+              color: win.fg
+              selectionColor: win.activeRingColor
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              clip: true
+
+              Keys.onReturnPressed: {
+                if (hudService && (text.trim().length > 0 || (hudService.attachments && hudService.attachments.length > 0))) {
+                  hudService.sendPrompt(text)
+                  text = ""
+                }
+              }
+
+              Keys.onPressed: function(event) {
+                if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V) {
+                  if (hudService) {
+                    event.accepted = true
+                    hudService.handleSmartPaste(promptInput)
+                  }
+                }
+              }
+
+              Text {
+                anchors.fill: parent
+                verticalAlignment: Text.AlignVCenter
+                visible: promptInput.text.length === 0
+                textFormat: Text.PlainText
+                text: strings.t("placeholder")
+                color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.40)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            Rectangle {
+              width: 24
+              height: 24
+              radius: 6
+              color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.25)
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F048A}"
+                color: win.activeRingColor
+                font.family: Style.font.family
+                font.pixelSize: 13
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: win.showTip(parent, "Send prompt (or press Enter)")
+                onExited: win.hideTip(parent)
+                onClicked: {
+                  if (hudService && (promptInput.text.trim().length > 0 || (hudService.attachments && hudService.attachments.length > 0))) {
+                    hudService.sendPrompt(promptInput.text)
+                    promptInput.text = ""
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Inline Floating Tooltip Pill (auto-clamped inside hudCard)
+      Rectangle {
+        id: hudTooltip
+        z: 999
+        visible: opacity > 0.01
+        opacity: win.tipVisible ? 1.0 : 0.0
+        width: Math.min(hudCard.width - 16, tipLabel.implicitWidth + 16)
+        height: tipLabel.implicitHeight + 10
+        x: Math.max(8, Math.min(hudCard.width - width - 8, win.tipAnchorX - width / 2))
+        y: (win.tipAnchorY - height - 6 >= 8)
+          ? (win.tipAnchorY - height - 6)
+          : Math.min(hudCard.height - height - 8, win.tipAnchorY + win.tipAnchorH + 6)
+        radius: 7
+        color: Qt.rgba(win.bg.r, win.bg.g, win.bg.b, 0.96)
+        border.width: 1
+        border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.55)
+
+        Behavior on opacity { NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
+
+        Text {
+          id: tipLabel
+          anchors.centerIn: parent
+          width: Math.min(hudCard.width - 32, implicitWidth)
+          wrapMode: Text.WordWrap
+          horizontalAlignment: Text.AlignHCenter
+          textFormat: Text.PlainText
+          text: win.tipText
+          color: win.fg
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+      }
+    }
+  }
+}

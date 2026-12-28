@@ -1,0 +1,25 @@
+[Unit]
+Description=Omarchy Voice HUD Local HTTP + SSE Daemon
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=VOICE_HUD_HOST=127.0.0.1
+Environment=VOICE_HUD_PORT=58520
+# Point --agent-cmd at your preferred CLI agent (Claude Code, Gemini CLI, Codex, Ollama, etc.):
+#   claude -p {prompt}
+#   gemini -p {prompt}
+#   codex exec {prompt}
+#   ollama run llama3.2
+Environment="VOICE_HUD_AGENT_CMD=claude -p {prompt}"
+# Optional local speech-to-text command taking {wav}:
+# Environment="VOICE_HUD_STT_CMD=whisper-cli -nt -f {wav}"
+# Optional JSON file defining custom buttons in ControlsDeck:
+# Environment="VOICE_HUD_ACTIONS_FILE=%h/.config/omarchy-voice-hud/actions.json"
+ExecStart=%h/.local/bin/voice-hud-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

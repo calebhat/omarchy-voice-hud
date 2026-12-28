@@ -1,0 +1,300 @@
+"""Validation and integration tests for Omarchy Voice HUD plugin & daemon."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from daemon.voice_hud_daemon import VoiceHudDaemon, VoiceHudServer, clean_hud_reply, render_cmd_template
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PLUGIN_DIR = REPO_ROOT / "plugin" / "calebhat.voice-hud"
+
+
+def _strip_qml_strings_and_comments(src: str) -> str:
+    """Remove JS/QML comments and string literals so delimiter balance checks are accurate."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    in_single = False
+    in_double = False
+    in_line_comment = False
+    in_block_comment = False
+
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+                out.append(ch)
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_single:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        if in_double:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def test_manifest_schema_and_entrypoints() -> None:
+    manifest_path = PLUGIN_DIR / "manifest.json"
+    assert manifest_path.is_file(), "manifest.json must exist"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert manifest["schemaVersion"] == 1
+    assert manifest["id"] == "calebhat.voice-hud"
+    assert manifest["name"] == "Omarchy Voice HUD"
+    assert manifest["author"] == "calebhat"
+    assert manifest["version"] == "1.0.0"
+    assert manifest["kinds"] == ["service", "bar-widget"]
+
+    entrypoints = manifest["entryPoints"]
+    assert entrypoints["service"] == "Service.qml"
+    assert entrypoints["barWidget"] == "BarWidget.qml"
+    assert (PLUGIN_DIR / entrypoints["service"]).is_file()
+    assert (PLUGIN_DIR / entrypoints["barWidget"]).is_file()
+
+    for required_file in (
+        "VoiceOverlay.qml",
+        "VoiceCoreWindow.qml",
+        "VoiceCoreCanvas.qml",
+        "GhostCursor.qml",
+        "ControlsDeck.qml",
+        "i18n/en.json",
+    ):
+        assert (PLUGIN_DIR / required_file).is_file(), f"Missing plugin file: {required_file}"
+
+    i18n_data = json.loads((PLUGIN_DIR / "i18n" / "en.json").read_text(encoding="utf-8"))
+    for key in ("barTooltipOff", "barTooltipOn", "title", "placeholder"):
+        assert isinstance(i18n_data.get(key), str) and i18n_data[key].strip()
+
+
+def test_qml_balanced_delimiters_and_clean_references() -> None:
+    qml_files = sorted(PLUGIN_DIR.glob("*.qml"))
+    assert len(qml_files) == 7
+
+    for path in qml_files:
+        raw = path.read_text(encoding="utf-8")
+        cleaned = _strip_qml_strings_and_comments(raw)
+        stack: list[str] = []
+        pairs = {"}": "{", "]": "[", ")": "("}
+        for ch in cleaned:
+            if ch in "{[(":
+                stack.append(ch)
+            elif ch in "}])":
+                assert stack and stack[-1] == pairs[ch], f"Unbalanced delimiter '{ch}' in {path.name}"
+                stack.pop()
+        assert not stack, f"Unclosed delimiters {stack} in {path.name}"
+        assert "/home/" not in raw, f"Hardcoded /home/ path found in {path.name}"
+
+
+def test_no_private_paths_in_repo() -> None:
+    for path in REPO_ROOT.rglob("*"):
+        if ".git" in path.parts or "__pycache__" in path.parts or not path.is_file():
+            continue
+        if path.resolve() == Path(__file__).resolve():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        assert "/home/" not in text, f"Hardcoded /home/ path found in {path.relative_to(REPO_ROOT)}"
+
+
+def test_helpers() -> None:
+    assert clean_hud_reply("## Title\n- **Item** `code`\n") == "Title\n\u2022 Item code"
+    argv, used_prompt = render_cmd_template("echo {mode}:{prompt}", {"mode": "code", "prompt": "hello world"})
+    assert used_prompt is True
+    assert argv == ["echo", "code:hello world"]
+
+
+def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+async def _read_sse_event(reader: asyncio.StreamReader, timeout: float = 5.0) -> dict[str, Any]:
+    while True:
+        raw = await asyncio.wait_for(reader.readline(), timeout=timeout)
+        assert raw, "SSE stream closed unexpectedly"
+        line = raw.decode("utf-8", errors="replace").strip()
+        if line.startswith("data: "):
+            return json.loads(line[6:])
+
+
+def test_daemon_http_and_sse_endpoints(tmp_path: Path) -> None:
+    async def _run() -> None:
+        echo_cmd = f'{sys.executable} -c "import sys; print(\'Echo: \' + sys.argv[1])" {{prompt}}'
+        daemon = VoiceHudDaemon(
+            agent_cmd=echo_cmd,
+            no_tts=True,
+            state_dir=tmp_path / "state",
+        )
+        server = VoiceHudServer(daemon, host="127.0.0.1", port=0)
+        await server.start()
+        base = server.bound_url
+        try:
+            # 1. Health & Status
+            code, health = await asyncio.to_thread(_http_json, f"{base}/api/health")
+            assert code == 200
+            assert health["ok"] is True
+            assert health["status"] == "idle"
+
+            code, status = await asyncio.to_thread(_http_json, f"{base}/api/status")
+            assert code == 200
+            assert status["status"] == "idle"
+            assert status["ghostCursorEnabled"] is True
+            assert isinstance(status["customActions"], list) and len(status["customActions"]) >= 3
+
+            # 2. Open live SSE stream to /api/events
+            reader, writer = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            try:
+                writer.write(
+                    b"GET /api/events HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1\r\n"
+                    b"Accept: text/event-stream\r\n\r\n"
+                )
+                await writer.drain()
+
+                status_line = (await asyncio.wait_for(reader.readline(), timeout=5.0)).decode("ascii")
+                assert "200 OK" in status_line
+                sse_headers: dict[str, str] = {}
+                while True:
+                    hline = (await asyncio.wait_for(reader.readline(), timeout=5.0)).decode("ascii").strip()
+                    if not hline:
+                        break
+                    k, v = hline.split(":", 1)
+                    sse_headers[k.strip().lower()] = v.strip().lower()
+                assert "text/event-stream" in sse_headers.get("content-type", "")
+
+                # Initial snapshot event
+                initial_evt = await _read_sse_event(reader)
+                assert initial_evt["status"] == "idle"
+
+                # 3. Trigger /api/ghost-cursor and verify both HTTP response & live SSE broadcast
+                code, gc_resp = await asyncio.to_thread(
+                    _http_json,
+                    f"{base}/api/ghost-cursor",
+                    "POST",
+                    {
+                        "x": 420,
+                        "y": 310,
+                        "w": 180,
+                        "h": 64,
+                        "action": "highlight",
+                        "label": "Refactor Target",
+                        "sublabel": "Highlighting active editor pane",
+                    },
+                )
+                assert code == 200
+                assert gc_resp["ok"] is True
+                assert gc_resp["seq"] == 1
+                assert gc_resp["ghostCursor"]["x"] == 420
+                assert gc_resp["ghostCursor"]["label"] == "Refactor Target"
+
+                gc_evt = await _read_sse_event(reader)
+                assert gc_evt["ghostCursor"]["seq"] == 1
+                assert gc_evt["ghostCursor"]["x"] == 420
+                assert gc_evt["ghostCursor"]["action"] == "highlight"
+
+                # 4. Trigger /api/prompt with echo agent command and wait for reply
+                code, prompt_resp = await asyncio.to_thread(
+                    _http_json,
+                    f"{base}/api/prompt",
+                    "POST",
+                    {"text": "Hello Voice HUD", "wait": True},
+                )
+                assert code == 200
+                assert prompt_resp["ok"] is True
+                assert prompt_resp["reply"] == "Echo: Hello Voice HUD"
+
+                # Drain SSE events until we observe the completed reply
+                saw_reply = False
+                for _ in range(6):
+                    evt = await _read_sse_event(reader)
+                    if evt.get("lastReply") == "Echo: Hello Voice HUD":
+                        saw_reply = True
+                        break
+                assert saw_reply, "SSE stream did not emit completed prompt reply"
+
+                # 5. Test /api/mute, /api/stop, and /api/action
+                code, mute_resp = await asyncio.to_thread(_http_json, f"{base}/api/mute", "POST", {"muted": True})
+                assert code == 200
+                assert mute_resp["muted"] is True
+
+                code, stop_resp = await asyncio.to_thread(_http_json, f"{base}/api/stop", "POST", {})
+                assert code == 200
+                assert stop_resp["status"] == "idle"
+
+                code, act_resp = await asyncio.to_thread(
+                    _http_json, f"{base}/api/action", "POST", {"id": "ghost-ping"}
+                )
+                assert code == 200
+                assert act_resp["ok"] is True
+                assert act_resp["seq"] == 2
+
+                # 6. Verify updated /api/status reflects full state
+                code, final_status = await asyncio.to_thread(_http_json, f"{base}/api/status")
+                assert code == 200
+                assert final_status["muted"] is True
+                assert final_status["lastReply"] == "Echo: Hello Voice HUD"
+                assert len(final_status["history"]) == 2
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await server.close()
+
+    asyncio.run(_run())

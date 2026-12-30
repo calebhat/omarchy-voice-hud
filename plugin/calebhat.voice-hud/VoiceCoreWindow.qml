@@ -136,12 +136,10 @@ PanelWindow {
     return "Press Push-to-Talk key or tap core to speak"
   }
 
-  readonly property int railW: Math.max(
-    260,
-    (hudService
-      ? (coreSide === "right" ? (hudService.zenPadRight > 0 ? hudService.zenPadRight : hudService.zenPad) : hudService.zenPad)
-      : 360) - zenEdgeMargin * 2
-  )
+  readonly property int availableZenPad: (hudService && hudService.zenPad >= 260)
+    ? (coreSide === "right" ? (hudService.zenPadRight > 0 ? hudService.zenPadRight : hudService.zenPad) : hudService.zenPad)
+    : 360
+  readonly property int railW: Math.max(240, availableZenPad - zenEdgeMargin * 2)
   readonly property int railX: (coreSide === "left") ? zenEdgeMargin : (screenW - railW - zenEdgeMargin)
   readonly property int railY: (coreSide === "left") ? (hudService ? hudService.leftZenTopY : 642) : 522
   readonly property int railH: Math.max(260, screenH - railY - 270)
@@ -180,6 +178,8 @@ PanelWindow {
         }
 
         Text {
+          Layout.fillWidth: true
+          elide: Text.ElideRight
           textFormat: Text.PlainText
           text: "VOICE HUD · CORE"
           color: win.stateAccent
@@ -188,8 +188,6 @@ PanelWindow {
           font.letterSpacing: 1.5
           font.weight: Font.DemiBold
         }
-
-        Item { Layout.fillWidth: true }
 
         Rectangle {
           id: flipZenBtn
@@ -327,7 +325,8 @@ PanelWindow {
       id: coreTooltip
       visible: win.tipVisible && win.tipText.length > 0
       z: 99
-      width: Math.min(coreCard.width - 20, coreTipTxt.implicitWidth + 16)
+      readonly property real maxTipW: Math.max(80, coreCard.width - 20)
+      width: Math.min(maxTipW, coreTipMeasure.implicitWidth + 16)
       height: coreTipTxt.implicitHeight + 10
       x: Math.max(10, Math.min(coreCard.width - width - 10, win.tipAnchorX - width / 2))
       y: {
@@ -341,11 +340,21 @@ PanelWindow {
       border.color: Qt.rgba(win.stateAccent.r, win.stateAccent.g, win.stateAccent.b, 0.72)
 
       Text {
+        id: coreTipMeasure
+        visible: false
+        textFormat: Text.PlainText
+        text: win.tipText
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption - 1
+      }
+
+      Text {
         id: coreTipTxt
         anchors.fill: parent
-        anchors.margins: 5
         anchors.leftMargin: 8
         anchors.rightMargin: 8
+        anchors.topMargin: 5
+        anchors.bottomMargin: 5
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
         text: win.tipText

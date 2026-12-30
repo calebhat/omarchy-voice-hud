@@ -110,14 +110,13 @@ PanelWindow {
 
   readonly property int orbSize: 66
   readonly property int floatCardW: 392
-  readonly property int floatCardH: Math.min(490, Math.max(360, screenH - orbSize - topInset - margin - 14))
+  readonly property int floatCardH: Math.min(640, Math.max(420, screenH - orbSize - topInset - margin - 14))
+  property string floatTab: "chat"
 
-  readonly property int zenRailW: Math.max(
-    260,
-    (hudService
-      ? (zenSide === "right" ? (hudService.zenPadRight > 0 ? hudService.zenPadRight : hudService.zenPad) : hudService.zenPad)
-      : 360) - zenEdgeMargin * 2
-  )
+  readonly property int availableZenPad: (hudService && hudService.zenPad >= 260)
+    ? (zenSide === "right" ? (hudService.zenPadRight > 0 ? hudService.zenPadRight : hudService.zenPad) : hudService.zenPad)
+    : 360
+  readonly property int zenRailW: Math.max(240, availableZenPad - zenEdgeMargin * 2)
   readonly property int zenRailX: (zenSide === "left") ? zenEdgeMargin : (screenW - zenRailW - zenEdgeMargin)
   readonly property int zenRailY: (zenSide === "left") ? (hudService ? hudService.leftZenTopY : 640) : 522
   readonly property int zenRailH: Math.max(280, screenH - zenRailY - 270)
@@ -182,6 +181,7 @@ PanelWindow {
   readonly property int activeCardW: win.zenDocked ? win.zenRailW : win.floatCardW
   readonly property int activeCardH: win.zenDocked ? win.zenRailH : win.floatCardH
   readonly property bool compactCard: activeCardW < 355
+  readonly property bool ultraCompact: activeCardW < 340
 
   // Inline hover tooltip state (bounded cleanly inside hudCard)
   property var tipTarget: null
@@ -648,14 +648,14 @@ PanelWindow {
 
           RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 10
+            anchors.leftMargin: win.ultraCompact ? 8 : 10
             anchors.rightMargin: 6
-            spacing: 6
+            spacing: win.compactCard ? 4 : 5
 
             VoiceCoreCanvas {
               visible: !win.zenDocked
-              width: 28
-              height: 28
+              width: 26
+              height: 26
               visualStatus: win.curStatus
               visualMode: win.curMode
               micLevel: (hudService && hudService.previewState === "listening") ? 0.72 : (hudService ? hudService.micLevel : 0.0)
@@ -676,6 +676,8 @@ PanelWindow {
             }
 
             Text {
+              maximumLineCount: 1
+              wrapMode: Text.NoWrap
               textFormat: Text.PlainText
               text: strings.t("title")
               color: win.fg
@@ -686,9 +688,13 @@ PanelWindow {
 
             Text {
               Layout.fillWidth: true
+              Layout.minimumWidth: 0
+              clip: true
+              maximumLineCount: 1
+              wrapMode: Text.NoWrap
               elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: "· " + win.statusText
+              text: "\u00B7 " + win.statusText
               color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.65)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
@@ -778,7 +784,7 @@ PanelWindow {
             Rectangle {
               id: voiceReplyToggle
               readonly property bool voiceOn: !(hudService && hudService.muted)
-              width: 52
+              width: win.ultraCompact ? 26 : 52
               height: 24
               radius: 7
               scale: voiceReplyMa.pressed ? 0.96 : 1.0
@@ -795,7 +801,7 @@ PanelWindow {
 
               Row {
                 anchors.centerIn: parent
-                spacing: 4
+                spacing: win.ultraCompact ? 0 : 4
 
                 Text {
                   anchors.verticalCenter: parent.verticalCenter
@@ -806,6 +812,7 @@ PanelWindow {
                   font.pixelSize: 12
                 }
                 Text {
+                  visible: !win.ultraCompact
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: voiceReplyToggle.voiceOn ? "On" : "Off"
@@ -889,11 +896,111 @@ PanelWindow {
           }
         }
 
-        // 2. Pluggable Controls & Custom Action Deck
-        ControlsDeck {
+        // 2. Compact Chat | Controls tab strip in Floating Mode (keeps transcript + input always visible)
+        Rectangle {
+          visible: !win.zenDocked
           Layout.fillWidth: true
-          hudService: win.hudService
-          win: win
+          height: 26
+          radius: 7
+          color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.06)
+          border.width: 1
+          border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.10)
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.margins: 2
+            spacing: 3
+
+            Repeater {
+              model: [
+                { id: "chat",     label: "Chat" },
+                { id: "controls", label: "Controls" }
+              ]
+              Rectangle {
+                id: ftPill
+                required property var modelData
+                readonly property bool selected: win.floatTab === modelData.id
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 5
+                color: selected
+                  ? Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.24)
+                  : (ftMa.containsMouse ? Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.08) : "transparent")
+                border.width: selected ? 1 : 0
+                border.color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.56)
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: ftPill.modelData.label
+                  color: ftPill.selected ? win.activeRingColor : Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.70)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption - 1
+                  font.bold: ftPill.selected
+                }
+                MouseArea {
+                  id: ftMa
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: win.floatTab = ftPill.modelData.id
+                }
+              }
+            }
+          }
+        }
+
+        // Pluggable Controls & Custom Action Deck (scrollable in Floating Controls tab)
+        Item {
+          visible: win.zenDocked || win.floatTab === "controls"
+          Layout.fillWidth: true
+          Layout.fillHeight: !win.zenDocked
+          implicitHeight: win.zenDocked ? floatDeck.implicitHeight : 0
+
+          Flickable {
+            id: floatDeckFlick
+            anchors.fill: parent
+            clip: true
+            interactive: !win.zenDocked
+            contentWidth: width - (floatDeckThumb.visible ? 5 : 0)
+            contentHeight: floatDeck.implicitHeight + 4
+            flickableDirection: Flickable.VerticalFlick
+            boundsBehavior: Flickable.StopAtBounds
+
+            WheelHandler {
+              enabled: !win.zenDocked
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              onWheel: function(event) {
+                var dy = event.angleDelta.y !== 0 ? event.angleDelta.y * 0.45 : event.pixelDelta.y
+                var maxY = Math.max(0, floatDeckFlick.contentHeight - floatDeckFlick.height)
+                floatDeckFlick.contentY = Math.max(0, Math.min(maxY, floatDeckFlick.contentY - dy))
+                event.accepted = true
+              }
+            }
+
+            ControlsDeck {
+              id: floatDeck
+              width: floatDeckFlick.contentWidth
+              hudService: win.hudService
+              win: win
+            }
+          }
+
+          Rectangle {
+            id: floatDeckThumb
+            readonly property bool overflow: !win.zenDocked && floatDeckFlick.contentHeight > floatDeckFlick.height + 2
+            visible: overflow
+            anchors.right: parent.right
+            width: 3
+            radius: 2
+            y: overflow
+              ? (floatDeckFlick.contentY / Math.max(1, floatDeckFlick.contentHeight - floatDeckFlick.height)) * Math.max(0, floatDeckFlick.height - height)
+              : 0
+            height: overflow
+              ? Math.max(24, (floatDeckFlick.height / Math.max(1, floatDeckFlick.contentHeight)) * floatDeckFlick.height)
+              : 0
+            color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, 0.42)
+          }
         }
 
         // 3. Error Banner
@@ -919,8 +1026,10 @@ PanelWindow {
 
         // 4. Scrollable Conversation Transcript + Generic Cards
         Rectangle {
+          visible: win.zenDocked || win.floatTab === "chat"
           Layout.fillWidth: true
           Layout.fillHeight: true
+          Layout.minimumHeight: 120
           radius: 10
           color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.04)
           clip: true
@@ -929,6 +1038,7 @@ PanelWindow {
             id: historyFlick
             anchors.fill: parent
             anchors.margins: 8
+            anchors.rightMargin: historyScrollThumb.visible ? 12 : 8
             clip: true
             flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
@@ -1297,6 +1407,25 @@ PanelWindow {
             }
           }
 
+          // Subtle Vertical Scrollbar Indicator for Transcript
+          Rectangle {
+            id: historyScrollThumb
+            readonly property bool overflow: historyFlick.contentHeight > historyFlick.height + 2
+            visible: overflow
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            width: 3
+            radius: 2
+            y: overflow
+              ? 8 + (historyFlick.contentY / Math.max(1, historyFlick.contentHeight - historyFlick.height)) * Math.max(0, historyFlick.height - height)
+              : 8
+            height: overflow
+              ? Math.max(24, (historyFlick.height / Math.max(1, historyFlick.contentHeight)) * historyFlick.height)
+              : 0
+            color: Qt.rgba(win.activeRingColor.r, win.activeRingColor.g, win.activeRingColor.b, historyFlick.moving ? 0.72 : 0.36)
+            Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+          }
+
           Text {
             visible: !hudService || !hudService.chatHistory || hudService.chatHistory.length === 0
             anchors.centerIn: parent
@@ -1311,15 +1440,21 @@ PanelWindow {
           }
         }
 
-        // 5. Talk + Apple-style Dropdown Selects (Model / Voice / Speed) + Reset Row
-        RowLayout {
+        // 5. Talk + Apple-style Dropdown Selects (Model / Voice / Speed) + Reset Row (wraps into 2 neat rows below 340px)
+        GridLayout {
           Layout.fillWidth: true
-          spacing: 5
+          columns: win.ultraCompact ? 3 : 5
+          columnSpacing: 4
+          rowSpacing: 4
 
           Rectangle {
             id: talkActionBtn
             Layout.fillWidth: true
-            height: 32
+            Layout.minimumWidth: 52
+            Layout.columnSpan: win.ultraCompact ? 2 : 1
+            Layout.preferredHeight: win.ultraCompact ? 30 : 32
+            height: win.ultraCompact ? 30 : 32
+            clip: true
             radius: 9
             scale: talkMa.pressed ? 0.97 : 1.0
             color: win.isBusy
@@ -1344,6 +1479,9 @@ PanelWindow {
 
             Text {
               anchors.centerIn: parent
+              width: parent.width - 6
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
               textFormat: Text.PlainText
               text: {
                 if (win.curStatus === "listening") return "Send"
@@ -1377,12 +1515,52 @@ PanelWindow {
             }
           }
 
+          // In ultraCompact (<340px), Reset sits on Row 1 beside Talk/Stop
+          Rectangle {
+            id: resetBtnTop
+            visible: win.ultraCompact
+            Layout.preferredWidth: 32
+            Layout.minimumWidth: 30
+            Layout.preferredHeight: 30
+            height: 30
+            radius: 9
+            scale: resetTopMa.pressed ? 0.94 : 1.0
+            color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, resetTopMa.containsMouse ? 0.15 : 0.08)
+            border.width: 1
+            border.color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, resetTopMa.containsMouse ? 0.24 : 0.12)
+            Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "\u{F0450}"
+              color: Qt.rgba(win.fg.r, win.fg.g, win.fg.b, 0.82)
+              font.family: Style.font.family
+              font.pixelSize: 14
+            }
+            MouseArea {
+              id: resetTopMa
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.showTip(resetBtnTop, "Reset conversation for this mode")
+              onExited: win.hideTip(resetBtnTop)
+              onClicked: {
+                win.closeSelectMenu()
+                if (hudService) hudService.resetChat()
+              }
+            }
+          }
+
           // Apple-style Dropdown Select: AI Model
           Rectangle {
             id: modelSelectBtn
             readonly property bool isOpen: win.openSelectKind === "model"
-            width: win.compactCard ? 88 : 108
-            height: 32
+            Layout.fillWidth: win.ultraCompact
+            Layout.preferredWidth: win.compactCard ? 80 : 104
+            Layout.minimumWidth: 68
+            Layout.preferredHeight: win.ultraCompact ? 28 : 32
+            height: win.ultraCompact ? 28 : 32
             radius: 9
             scale: modelMa.pressed ? 0.97 : 1.0
             color: isOpen
@@ -1438,8 +1616,10 @@ PanelWindow {
           Rectangle {
             id: voiceSelectBtn
             readonly property bool isOpen: win.openSelectKind === "voice"
-            width: win.compactCard ? 62 : 70
-            height: 32
+            Layout.preferredWidth: win.ultraCompact ? 64 : (win.compactCard ? 58 : 68)
+            Layout.minimumWidth: 50
+            Layout.preferredHeight: win.ultraCompact ? 28 : 32
+            height: win.ultraCompact ? 28 : 32
             radius: 9
             scale: voiceMa.pressed ? 0.97 : 1.0
             color: isOpen
@@ -1496,8 +1676,10 @@ PanelWindow {
             id: speedChip
             readonly property bool customSpeed: !!(hudService && Math.abs(hudService.voiceSpeed - 1.0) > 0.01)
             readonly property bool isOpen: win.openSelectKind === "speed"
-            width: win.compactCard ? 54 : 58
-            height: 32
+            Layout.preferredWidth: win.ultraCompact ? 56 : (win.compactCard ? 50 : 56)
+            Layout.minimumWidth: 46
+            Layout.preferredHeight: win.ultraCompact ? 28 : 32
+            height: win.ultraCompact ? 28 : 32
             radius: 9
             scale: speedArea.pressed ? 0.97 : 1.0
             color: (customSpeed || isOpen)
@@ -1567,7 +1749,10 @@ PanelWindow {
 
           Rectangle {
             id: resetBtn
-            width: win.compactCard ? 28 : 30
+            visible: !win.ultraCompact
+            Layout.preferredWidth: win.compactCard ? 28 : 30
+            Layout.minimumWidth: 26
+            Layout.preferredHeight: 32
             height: 32
             radius: 9
             scale: resetMa.pressed ? 0.94 : 1.0
@@ -1807,13 +1992,14 @@ PanelWindow {
         }
       }
 
-      // Inline Floating Tooltip Pill (auto-clamped inside hudCard)
+      // Inline Floating Tooltip Pill (auto-clamped inside hudCard, no width self-reference loop)
       Rectangle {
         id: hudTooltip
         z: 999
         visible: opacity > 0.01
         opacity: win.tipVisible ? 1.0 : 0.0
-        width: Math.min(hudCard.width - 16, tipLabel.implicitWidth + 16)
+        readonly property real maxTipW: Math.max(80, hudCard.width - 16)
+        width: Math.min(maxTipW, tipMeasure.implicitWidth + 16)
         height: tipLabel.implicitHeight + 10
         x: Math.max(8, Math.min(hudCard.width - width - 8, win.tipAnchorX - width / 2))
         y: (win.tipAnchorY - height - 6 >= 8)
@@ -1827,9 +2013,21 @@ PanelWindow {
         Behavior on opacity { NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic } }
 
         Text {
+          id: tipMeasure
+          visible: false
+          textFormat: Text.PlainText
+          text: win.tipText
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+
+        Text {
           id: tipLabel
-          anchors.centerIn: parent
-          width: Math.min(hudCard.width - 32, implicitWidth)
+          anchors.fill: parent
+          anchors.leftMargin: 8
+          anchors.rightMargin: 8
+          anchors.topMargin: 5
+          anchors.bottomMargin: 5
           wrapMode: Text.WordWrap
           horizontalAlignment: Text.AlignHCenter
           textFormat: Text.PlainText

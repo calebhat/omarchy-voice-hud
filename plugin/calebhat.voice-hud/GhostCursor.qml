@@ -45,14 +45,22 @@ PanelWindow {
   property string gLabel: "Agent"
   property string gSublabel: ""
   property string gAction: "click"
+  property string gColor: ""
   property int lastSeq: -1
 
   readonly property bool isHighlight: gAction === "highlight" && gw > 8 && gh > 8
   readonly property color ghostColor: {
+    if (gColor.length > 0) return gColor
     if (gAction === "highlight") return "#22F0A8"
     if (gAction === "drag") return "#F59E0B"
     return "#38E8FF"
   }
+  onGhostColorChanged: if (pointerCanvas) pointerCanvas.requestPaint()
+
+  readonly property real screenOx: win.screen ? Number(win.screen.x || 0) : 0
+  readonly property real screenOy: win.screen ? Number(win.screen.y || 0) : 0
+  readonly property real screenW: win.screen ? Number(win.screen.width || 1920) : 1920
+  readonly property real screenH: win.screen ? Number(win.screen.height || 1080) : 1080
 
   visible: isPrimaryDisplay && ghostEnabled && !hideForFs && (activeShown || ghostRoot.opacity > 0.01 || highlightRoot.opacity > 0.01)
 
@@ -74,19 +82,25 @@ PanelWindow {
       var seq = Number(g.seq || 0)
       if (seq === win.lastSeq) return
       win.lastSeq = seq
-      win.gx = Number(g.x || 0)
-      win.gy = Number(g.y || 0)
+      win.gx = Number(g.x || 0) - win.screenOx
+      win.gy = Number(g.y || 0) - win.screenOy
       win.gw = Number(g.w || 0)
       win.gh = Number(g.h || 0)
       win.gAction = String(g.action || "click")
       win.gLabel = String(g.label || ("Agent · " + win.gAction))
       win.gSublabel = String(g.sublabel || "")
+      var toneHint = String(g.color || (g.tone === "dry" || g.tone === "amber" || g.tone === "warning" ? "#F59E0B" : ""))
+      if (!toneHint && (win.gLabel.indexOf("(DRY)") >= 0 || win.gSublabel.indexOf("Bypassed:") === 0)) {
+        toneHint = "#F59E0B"
+      }
+      win.gColor = toneHint
       fadeTimer.interval = Math.max(1200, Math.min(9000, Number(g.durationMs || (win.isHighlight ? 4400 : 2800))))
       win.activeShown = true
       fadeTimer.restart()
       if (win.isHighlight) {
         highlightPulse.restart()
       } else {
+        pointerCanvas.requestPaint()
         rippleAnim.restart()
       }
     }
@@ -136,22 +150,59 @@ PanelWindow {
       border.color: Qt.rgba(win.ghostColor.r, win.ghostColor.g, win.ghostColor.b, 0.92)
     }
 
+    // Callout badge clamped cleanly to viewport edges & auto-flipped below
     Rectangle {
-      x: 0
-      y: Math.max(-win.gy + 8, -(height + 8))
-      implicitWidth: Math.max(hlTitle.implicitWidth, hlSub.implicitWidth) + 22
-      height: win.gSublabel.length > 0 ? 40 : 24
+      id: hlBadge
+      readonly property real maxBadgeW: Math.min(380, Math.max(140, win.screenW - 24))
+      readonly property real rawW: Math.max(hlTitleMeasure.implicitWidth, hlSubMeasure.implicitWidth) + 24
+      width: Math.min(maxBadgeW, rawW)
+      height: hlCol.implicitHeight + 12
+      x: Math.max(-win.gx + 8, Math.min(win.screenW - win.gx - width - 8, 0))
+      y: {
+        var above = -(height + 8)
+        if (win.gy + above >= 8) return above
+        var below = highlightRoot.height + 8
+        if (win.gy + below + height <= win.screenH - 8) return below
+        return Math.max(-win.gy + 8, win.screenH - win.gy - height - 8)
+      }
       radius: 7
-      color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.93)
+      color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.94)
       border.width: 1.4
       border.color: Qt.rgba(win.ghostColor.r, win.ghostColor.g, win.ghostColor.b, 0.85)
+      clip: true
+
+      Text {
+        id: hlTitleMeasure
+        visible: false
+        textFormat: Text.PlainText
+        text: win.gLabel
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+
+      Text {
+        id: hlSubMeasure
+        visible: false
+        textFormat: Text.PlainText
+        text: win.gSublabel
+        font.family: Style.font.family
+        font.pixelSize: Math.max(9, Style.font.caption - 2)
+      }
 
       Column {
-        anchors.centerIn: parent
-        spacing: 1
+        id: hlCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: 11
+        anchors.rightMargin: 11
+        spacing: 2
 
         Text {
           id: hlTitle
+          width: parent.width
+          elide: Text.ElideRight
           textFormat: Text.PlainText
           text: win.gLabel
           color: win.ghostColor
@@ -163,11 +214,15 @@ PanelWindow {
         Text {
           id: hlSub
           visible: win.gSublabel.length > 0
+          width: parent.width
+          elide: Text.ElideRight
+          maximumLineCount: 2
+          wrapMode: Text.WordWrap
           textFormat: Text.PlainText
           text: win.gSublabel
           color: Commons.Color.foreground
           font.family: Style.font.family
-          font.pixelSize: Style.font.caption - 2
+          font.pixelSize: Math.max(9, Style.font.caption - 2)
         }
       }
     }
@@ -247,23 +302,41 @@ PanelWindow {
     }
 
     Rectangle {
-      x: 20
-      y: 12
-      implicitWidth: tagTxt.implicitWidth + 14
-      height: 22
+      id: ghostTag
+      readonly property real maxTagW: Math.min(320, Math.max(110, win.screenW - 24))
+      width: Math.min(maxTagW, tagMeasure.implicitWidth + 16)
+      height: tagTxt.implicitHeight + 8
+      x: Math.max(-win.gx + 8, Math.min(win.screenW - win.gx - width - 8, 20))
+      y: Math.max(-win.gy + 8, Math.min(win.screenH - win.gy - height - 8, 12))
       radius: 6
-      color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.88)
+      color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.90)
       border.width: 1
-      border.color: Qt.rgba(win.ghostColor.r, win.ghostColor.g, win.ghostColor.b, 0.75)
+      border.color: Qt.rgba(win.ghostColor.r, win.ghostColor.g, win.ghostColor.b, 0.78)
+      clip: true
+
+      Text {
+        id: tagMeasure
+        visible: false
+        textFormat: Text.PlainText
+        text: win.gLabel
+        font.family: Style.font.family
+        font.pixelSize: Math.max(9, Style.font.caption - 1)
+        font.bold: true
+      }
 
       Text {
         id: tagTxt
-        anchors.centerIn: parent
+        anchors.fill: parent
+        anchors.leftMargin: 7
+        anchors.rightMargin: 7
+        verticalAlignment: Text.AlignVCenter
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
         textFormat: Text.PlainText
         text: win.gLabel
         color: win.ghostColor
         font.family: Style.font.family
-        font.pixelSize: Style.font.caption - 1
+        font.pixelSize: Math.max(9, Style.font.caption - 1)
         font.bold: true
       }
     }

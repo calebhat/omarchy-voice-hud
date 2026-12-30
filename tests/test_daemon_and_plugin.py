@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from daemon.voice_hud_daemon import VoiceHudDaemon, VoiceHudServer, clean_hud_reply, render_cmd_template
+from daemon.voice_hud_daemon import (
+    VoiceHudDaemon,
+    VoiceHudServer,
+    clean_hud_reply,
+    render_cmd_template,
+    sanitize_for_speech,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_DIR = REPO_ROOT / "plugin" / "calebhat.voice-hud"
@@ -345,3 +351,65 @@ def test_qml_dropdown_selects_and_polish_guards() -> None:
     # 60fps active + low-power idle throttling on VoiceCoreCanvas
     assert "interval: core.isFast ? 16 : 66" in canvas
     assert "core.opacity > 0.01" in canvas
+
+
+def test_stage2_daemon_and_qml_ports(tmp_path: Path) -> None:
+    # 1. sanitize_for_speech strips generic [[TAG:...]] / [[FLAG]] directives (even nested JSON) and code blocks
+    raw = 'Done. [[CARD:{"title":"Hi","items":[[1,2]]}]] [[DONE]]\n```py\nprint(1)\n```\nAll set.'
+    assert sanitize_for_speech(raw) == "Done. All set."
+    # Unmatched or non-directive brackets remain untouched
+    assert sanitize_for_speech("Check [[notes]] now.") == "Check [[notes]] now."
+
+    # 2. snapshot() handles activity=None safely and update_ghost_cursor passes through color & tone
+    daemon = VoiceHudDaemon(no_tts=True, state_dir=tmp_path / "state")
+    daemon.activity = None
+    snap = daemon.snapshot()
+    assert snap["activity"] == {}
+
+    gc_res = daemon.update_ghost_cursor({
+        "x": 120,
+        "y": 80,
+        "w": 200,
+        "h": 40,
+        "action": "highlight",
+        "label": "Bypassed (DRY)",
+        "sublabel": "Bypassed: preview only",
+        "color": "#F59E0B",
+        "tone": "dry",
+    })
+    assert gc_res["ok"] is True
+    assert gc_res["ghostCursor"]["color"] == "#F59E0B"
+    assert gc_res["ghostCursor"]["tone"] == "dry"
+
+    # 3. QML Stage 2 guards
+    bar = (PLUGIN_DIR / "BarWidget.qml").read_text(encoding="utf-8")
+    assert 'previewStatus !== "off"' in bar
+    assert "Math.ceil(hudRow.implicitWidth" in bar
+    assert "Math.round(Math.max(16" in bar
+
+    ov = (PLUGIN_DIR / "VoiceOverlay.qml").read_text(encoding="utf-8")
+    assert 'property string floatTab: "chat"' in ov
+    assert "readonly property bool ultraCompact:" in ov
+    assert "id: historyScrollThumb" in ov
+    assert "id: tipMeasure" in ov
+    assert "id: resetBtnTop" in ov
+
+    core_win = (PLUGIN_DIR / "VoiceCoreWindow.qml").read_text(encoding="utf-8")
+    assert "availableZenPad" in core_win
+    assert "Math.max(240, availableZenPad" in core_win
+    assert "id: coreTipMeasure" in core_win
+
+    ghost = (PLUGIN_DIR / "GhostCursor.qml").read_text(encoding="utf-8")
+    assert 'property string gColor: ""' in ghost
+    assert "pointerCanvas.requestPaint()" in ghost
+    assert "id: hlTitleMeasure" in ghost
+    assert "id: tagMeasure" in ghost
+    assert "win.screenOx" in ghost
+    assert 'g.tone === "dry"' in ghost
+
+    deck = (PLUGIN_DIR / "ControlsDeck.qml").read_text(encoding="utf-8")
+    assert "columns: win.ultraCompact ? 2 : 4" in deck
+    assert "Layout.minimumWidth: 48" in deck
+
+    svc = (PLUGIN_DIR / "Service.qml").read_text(encoding="utf-8")
+    assert "property var activityState: ({})" in svc

@@ -126,14 +126,71 @@ def clean_hud_reply(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def strip_hud_tags(text: str) -> str:
+    """Strip inline [[TAG:...]] or [[MARKER]] UI directives using balanced bracket scanning."""
+    if "[[" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        start = text.find("[[", i)
+        if start == -1:
+            out.append(text[i:])
+            break
+        out.append(text[i:start])
+        j = start + 2
+        depth = 2
+        in_str = False
+        escaped = False
+        end_pos = -1
+        while j < n:
+            ch = text[j]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                    if depth == 0:
+                        end_pos = j + 1
+                        break
+            j += 1
+        if end_pos == -1:
+            out.append(text[start:])
+            break
+        tag_body = text[start + 2 : end_pos - 2]
+        if re.match(r"^[A-Z0-9_]+(?::|\s*$)", tag_body):
+            out.append(" ")
+        else:
+            out.append(text[start:end_pos])
+        i = end_pos
+    return "".join(out)
+
+
 def sanitize_for_speech(text: str, max_chars: int = 420) -> str:
     """Prepare a concise spoken summary for TTS engines."""
-    s = clean_hud_reply(text)
+    s = strip_hud_tags(str(text or ""))
+    s = re.sub(r"```[\s\S]*?```", " ", s)
+    s = clean_hud_reply(s)
     s = re.sub(r"[\u2022\u21B3\u25B8]", "", s)
     s = re.sub(r"https?://\S+", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     if len(s) > max_chars:
-        s = s[: max_chars - 1].rsplit(" ", 1)[0].rstrip(".,;:") + "."
+        cut = s[: max_chars - 1]
+        last_punct = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        if last_punct > max_chars // 2:
+            s = cut[: last_punct + 1]
+        else:
+            s = cut.rsplit(" ", 1)[0].rstrip(".,;:") + "."
     return s
 
 
@@ -240,6 +297,7 @@ class VoiceHudDaemon:
         self.ghost_cursor_enabled: bool = True
         self.ghost_cursor: dict[str, Any] | None = None
         self._ghost_seq: int = 0
+        self.activity: dict[str, Any] | None = None
 
         self.custom_actions: list[dict[str, Any]] = load_custom_actions(actions_file)
         self.active_workflow_label: str = ""
@@ -292,6 +350,7 @@ class VoiceHudDaemon:
             "level": round(self.mic_level, 4),
             "ghostCursorEnabled": self.ghost_cursor_enabled,
             "ghostCursor": self.ghost_cursor,
+            "activity": dict(getattr(self, "activity", None) or {}),
             "customActions": self._public_actions(),
             "activeWorkflowLabel": self.active_workflow_label,
             "attachments": self.attachments,
@@ -797,7 +856,7 @@ class VoiceHudDaemon:
             return {"ok": True, "ignored": "disabled", "ghostCursorEnabled": False}
         self._ghost_seq += 1
         action = str(body.get("action") or body.get("kind") or "click")
-        self.ghost_cursor = {
+        cursor_payload: dict[str, Any] = {
             "seq": self._ghost_seq,
             "x": int(body.get("x") or 0),
             "y": int(body.get("y") or 0),
@@ -810,6 +869,13 @@ class VoiceHudDaemon:
             "visible": bool(body.get("visible", True)),
             "ts": round(time.time(), 3),
         }
+        color_val = str(body.get("color") or "").strip()
+        if color_val:
+            cursor_payload["color"] = color_val
+        tone_val = str(body.get("tone") or "").strip()
+        if tone_val:
+            cursor_payload["tone"] = tone_val
+        self.ghost_cursor = cursor_payload
         self.broadcast()
         return {"ok": True, "seq": self._ghost_seq, "ghostCursor": self.ghost_cursor}
 

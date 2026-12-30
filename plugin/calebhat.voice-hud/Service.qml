@@ -91,6 +91,7 @@ Item {
   property var customActions: []
   property string busyActionId: ""
   property string activeWorkflowLabel: ""
+  property var activityState: ({})
   property var attachments: []
   property string lastTranscript: ""
   property string lastReply: ""
@@ -241,6 +242,7 @@ Item {
       if (d.ghostCursor !== undefined) ghostCursor = d.ghostCursor
       if (Array.isArray(d.customActions)) customActions = sanitizeCustomActions(d.customActions)
       if (typeof d.activeWorkflowLabel === "string") activeWorkflowLabel = d.activeWorkflowLabel.slice(0, 80)
+      if (d.activity !== undefined) activityState = (d.activity && typeof d.activity === "object") ? d.activity : ({})
       if (Array.isArray(d.attachments)) attachments = d.attachments
       if (typeof d.lastTranscript === "string") lastTranscript = d.lastTranscript
       if (typeof d.lastReply === "string") lastReply = d.lastReply

@@ -1,6 +1,13 @@
 {
   "barTooltipOff": "Voice HUD (Off) — Click to start voice assistant",
   "barTooltipOn": "Voice HUD (Running) — Left-click: stop · Right-click: expand HUD",
+  "barTooltipBusy": "Voice HUD (%1) — Middle-click: stop task · Left-click: stop · Right-click: expand HUD",
+  "status.listening": "Listening",
+  "status.transcribing": "Decoding",
+  "status.thinking": "Working",
+  "status.speaking": "Speaking",
+  "status.paused": "Paused",
+  "status.error": "Error",
   "title": "Voice HUD",
   "handsFree": "Hands-Free",
   "placeholder": "Ask your agent anything..."

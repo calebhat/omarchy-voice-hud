@@ -41,8 +41,10 @@ ColumnLayout {
     signal triggered(var mouse)
 
     Layout.fillWidth: true
-    Layout.minimumWidth: tileRow.implicitWidth + 14
+    Layout.minimumWidth: 48
+    Layout.preferredHeight: tileHeight
     height: tileHeight
+    clip: true
     radius: 7
     scale: tileMouse.pressed ? 0.97 : 1.0
     color: {
@@ -126,7 +128,7 @@ ColumnLayout {
             id: modePill
             required property var modelData
             readonly property bool selected: !!(hudService && hudService.hudMode === modelData.id)
-            width: modeLbl.implicitWidth + 16
+            width: modeLbl.implicitWidth + (win.ultraCompact ? 10 : 16)
             height: 22
             radius: 6
             scale: modeMouse.pressed ? 0.96 : 1.0
@@ -170,7 +172,7 @@ ColumnLayout {
     Rectangle {
       id: ghostToggle
       readonly property bool isOn: !!(hudService && hudService.ghostCursorEnabled)
-      implicitWidth: ghostRow.implicitWidth + 16
+      implicitWidth: ghostRow.implicitWidth + (win.ultraCompact ? 10 : 16)
       height: 28
       radius: 8
       scale: ghostMouse.pressed ? 0.96 : 1.0
@@ -223,13 +225,15 @@ ColumnLayout {
     }
   }
 
-  // 2. Primary Voice Controls: Push-to-Talk, Hands-Free VAD, Mute, Stop (zero truncation!)
-  RowLayout {
+  // 2. Primary Voice Controls: Push-to-Talk, Hands-Free VAD, Mute, Stop (wraps cleanly 2x2 below 340px)
+  GridLayout {
     Layout.fillWidth: true
-    spacing: 5
+    columns: win.ultraCompact ? 2 : 4
+    columnSpacing: 5
+    rowSpacing: 5
 
     ActionTile {
-      Layout.preferredWidth: 100
+      Layout.preferredWidth: win.ultraCompact ? 0 : 100
       label: (win.curStatus === "listening") ? "Send" : "Push-to-Talk"
       accent: (win.curStatus === "listening") ? deck.listenCol : win.activeRingColor
       tileActive: win.curStatus === "listening"
@@ -240,7 +244,7 @@ ColumnLayout {
     }
 
     ActionTile {
-      Layout.preferredWidth: 106
+      Layout.preferredWidth: win.ultraCompact ? 0 : 106
       label: "Hands-Free"
       showDot: true
       accent: deck.listenCol
@@ -253,7 +257,7 @@ ColumnLayout {
     }
 
     ActionTile {
-      Layout.preferredWidth: 62
+      Layout.preferredWidth: win.ultraCompact ? 0 : 62
       label: (hudService && hudService.muted) ? "Muted" : "Mute"
       accent: deck.amberCol
       tileActive: !!(hudService && hudService.muted)
@@ -265,7 +269,7 @@ ColumnLayout {
     }
 
     ActionTile {
-      Layout.preferredWidth: 56
+      Layout.preferredWidth: win.ultraCompact ? 0 : 56
       label: "Stop"
       accent: deck.errCol
       tileActive: win.isBusy
